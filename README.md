@@ -130,7 +130,7 @@ fixture differences; see [host compatibility](docs/compatibility.md). Lockfile u
 Hermes's selected host environment or replace dependencies already imported by a running process;
 verify actual versions and handle any host update/restart separately.
 
-The development security toolchain pins Semgrep 1.181.0 and zizmor 1.31.1. Source scanning is
+The development security toolchain pins Semgrep 1.186.0 and zizmor 1.33.1. Source scanning is
 required and separate from the application-runtime, CI, and auditor dependency audits.
 See [security audit scope](docs/github-security.md#security-domains).
 
