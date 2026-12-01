@@ -7,11 +7,14 @@ Better Hermes Hindsight is an unofficial Hermes memory provider for supported ex
 
 The provider ID is `better_hindsight`, deliberately separate from bundled `hindsight`, so the existing provider and bank remain available for rollback.
 
-## Unreleased: Hindsight 1.2.x and 1.3.0
+## 0.11.0 snapshot: Hindsight 1.2.x and 1.3.0
 
-The development branch adds exact **Hindsight 1.2.0, 1.2.1, 1.2.2, 1.2.3, and 1.3.0** support.
-Earlier supported versions and all feature opt-ins are unchanged. See the
-[exact version and server requirements](docs/compatibility.md#hindsight-compatibility).
+This source-only snapshot adds exact **Hindsight 1.2.0, 1.2.1, 1.2.2, 1.2.3, and 1.3.0** support.
+Earlier supported versions and all feature opt-ins are unchanged. Keep server-side `cl100k_base`.
+Hindsight's new default CPU reranker can take longer than the client's recall deadline; the synthetic
+live tests use a bounded candidate pool and do not establish production latency. See the
+[exact version and server requirements](docs/compatibility.md#hindsight-compatibility) and
+[release notes](CHANGELOG.md#0110---2026-12-01).
 
 ## 0.10.1 snapshot: narrowly scoped scanner-audit exceptions
 
