@@ -18,6 +18,8 @@ Source-only Hermes Git-plugin snapshot. No production installation, migration, o
   the synthetic live lifecycle with the mock LLM and real local embeddings/reranking. The test
   reranker is bounded; the results do not establish production latency, hosted-model quality, or
   migration safety. See the [compatibility notes](https://github.com/stepanov1975/better-hermes-hindsight/blob/v0.11.0/docs/compatibility.md#hindsight-120-through-130-local-reranking-latency).
+- Remove the non-required source-scanner dependency audit and its override list. Required source
+  scans and the remaining dependency audits still run. No dependency pins changed.
 
 **Full Changelog**: https://github.com/stepanov1975/better-hermes-hindsight/compare/v0.10.1...v0.11.0
 

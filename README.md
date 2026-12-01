@@ -16,14 +16,13 @@ live tests use a bounded candidate pool and do not establish production latency.
 [exact version and server requirements](docs/compatibility.md#hindsight-compatibility) and
 [release notes](CHANGELOG.md#0110---2026-12-01).
 
+This snapshot removes the non-required scanner dependency audit. The required Semgrep/zizmor source
+scans and the plugin runtime audits still run. Scanner dependencies were not patched by this change.
+
 ## 0.10.1 snapshot: narrowly scoped scanner-audit exceptions
 
-This source-only follow-up adds **five approved scanner-manifest-only non-applicability
-exceptions** for Semgrep's unused MCP client/server paths and disabled tracing propagation. They apply
-only when auditing `requirements-security.txt`; runtime dependencies, all other manifests,
-unrelated advisories and audit errors remain strict. The affected scanner dependencies are not
-patched. Exact IDs, rationale and removal conditions are in
-[security audit scope](docs/github-security.md#security-domains).
+This historical snapshot used five narrow exceptions when auditing `requirements-security.txt`.
+The scanner dependency audit and its exceptions are no longer in CI as of v0.11.0.
 
 Hermes compatibility, Hindsight support, provider behavior, feature defaults and live installations
 are unchanged from 0.10.0. See [release notes](CHANGELOG.md#0101---2026-11-13).
@@ -131,9 +130,8 @@ fixture differences; see [host compatibility](docs/compatibility.md). Lockfile u
 Hermes's selected host environment or replace dependencies already imported by a running process;
 verify actual versions and handle any host update/restart separately.
 
-The development security toolchain pins Semgrep 1.181.0 and zizmor 1.31.1. Scanner-toolchain
-and application-runtime audits remain separate. Exactly five approved non-applicability exclusions
-apply only to the scanner manifest; every other manifest and advisory remains strict.
+The development security toolchain pins Semgrep 1.181.0 and zizmor 1.31.1. Source scanning is
+required and separate from the application-runtime, CI, and auditor dependency audits.
 See [security audit scope](docs/github-security.md#security-domains).
 
 ## Quick start
