@@ -88,10 +88,35 @@ upgrade Hermes's selected host environment. Runtime and uv-toolchain audits pass
 scanner-toolchain audit remains blocked by Semgrep's incompatible `mcp` and `opentelemetry-api`
 pins, without suppressions.
 
+## Hindsight 1.2.0 through 1.3.0: local reranking latency
+
+Starting in 1.2.0, Hindsight uses `hindsight-ai/hs-rerank-1` by default for local reranking.
+On CPU, measuring recall against your actual corpus and deadline matters: the initial 1.3.0
+playground run hit the fixture's 8-second explicit attachment-recall deadline. The synthetic
+matrix uses the real local reranker with bucket batching and a 48-candidate cap; it does not
+change Better's runtime deadlines or prescribe that cap for production. Verify backend latency and
+retrieval quality separately before changing production reranking settings.
+
+On 2026-12-01, each official Linux/amd64 image for **1.2.0, 1.2.1, 1.2.2, 1.2.3, and 1.3.0**
+passed the isolated live harness on released Hermes v0.23.0 and Python 3.14. Each run used a fresh
+PostgreSQL/pgvector datastore, real local embeddings and reranking, and Hindsight's mock LLM.
+The harness verified recall/tokenizer behavior, retain/replay, reflection, mission readback,
+mental models, summary/Knowledge Page controls, and attachment bytes/provenance. All generated
+banks were confirmed absent after the tests. This does not establish hosted-model quality,
+production latency, or migration/restore safety.
+
 ## Hindsight compatibility
 
-Better intentionally targets the exact external Hindsight 0.8.5, 0.9.1, 0.9.2, 0.10.0, 0.10.2, 1.0.0, and 1.1.0 HTTP
-contracts. **0.10.0, 0.10.2, 1.0.0 and 1.1.0 require server-side `HINDSIGHT_API_TOKENIZER_ENCODING=cl100k_base`**; their
+Better targets the following **exact** external Hindsight API releases:
+
+- **Text and operational canary:** 0.8.5, 0.9.1, 0.9.2, 0.10.0, and every multimodal-capable release.
+- **Mental-model list/read/create/status:** 0.10.0 and every multimodal-capable release.
+- **Multimodal, summary maintenance, and Knowledge Pages:** 0.10.2 and the reviewed 1.x releases:
+  1.0.0, 1.1.0, 1.2.0, 1.2.1, 1.2.2, 1.2.3, and 1.3.0.
+
+These are explicit release lists, not version ranges. Unknown versions, prereleases, and `v`-prefixed
+API responses are rejected by explicit gates. **0.10.0, 0.10.2, and the listed 1.x releases require
+server-side `HINDSIGHT_API_TOKENIZER_ENCODING=cl100k_base`**; their
 default `o200k_base` mode is unsupported. The isolated proof below remains a release/deployment gate;
 a version allowlist or short-query canary alone is not proof of tokenizer compatibility. Better
 implements recall, read-only reflection, synchronous retain, bank-config read/patch, and the
@@ -99,7 +124,7 @@ separately opt-in [mental-model pilot](mental-models.md) over `aiohttp`; it does
 on the Hindsight Python SDK. Other Hindsight versions are unsupported until their used operations
 are reviewed and the isolated live proof passes.
 
-Mental-model list/read/create/status is restricted to exact Hindsight **0.10.0, 0.10.2, 1.0.0 or 1.1.0**, checked via
+Mental-model list/read/create/status is restricted to the versions listed above, checked via
 `GET /version` only on explicit authorized pilot calls. It does not change the older supported
 recall/retain paths or add version checks to automatic recall. Loopback tests verify the reviewed
 0.10.0/0.10.2/1.0.0 wire contract, not live backend LLM generation quality or cost.
@@ -340,10 +365,7 @@ CI may follow Hermes `main` and therefore occasionally report an upstream compat
 ## Multimodal feature boundary
 
 Text-only support still spans all listed API versions. The separately opted-in multimodal capability
-requires **exact 0.10.2, 1.0.0 or 1.1.0**. Reviewed sources are the
-[0.10.2 release](#exact-hindsight-0102-source-audit),
-[1.0.0 release](#exact-hindsight-100-contract), and
-[1.1.0 release](#exact-hindsight-110-contract), with exact source identities above. Version probing
+requires [an exact multimodal-capable API version](#hindsight-compatibility). Version probing
 occurs only on binary sends or attachment-enabled reads; no startup probe or default text-request
 change is introduced. An older/unknown server cannot receive a caption-only binary fallback.
 `include_attachments` on reflection requests facts and never tool-call traces; recall projects
@@ -351,26 +373,26 @@ attachments already present on fact results/source facts, not retrieved chunk un
 
 Deterministic coverage includes actual provider/runtime fake-service integration and loopback HTTP
 response-loss/process-kill replay of original admitted bytes, document ID and timestamp. The existing
-explicit isolated live harness conditionally adds a 0.10.2/1.0.0/1.1.0 synthetic image/plain-file lifecycle:
+explicit isolated live harness conditionally adds a synthetic image/plain-file lifecycle on multimodal-capable releases:
 chunk extraction policy with exact readback, provider restart after source mutation/deletion, stored
 attachment byte/hash readback through authenticated routes, document/chunk provenance and provider
 recall/reflection. It makes no flattened document-text equality assumption for block inputs. Other
 version lanes keep their text-only proof. The mock LLM proves lifecycle/plumbing, not vision semantic
 quality or arbitrary document/backend compatibility. A skipped local live gate is not a live pass;
-run the current-branch 0.10.2/1.0.0/1.1.0 isolated lanes and record each exact-image result before
-claiming live verification. The 1.1.0 proof and its limits are recorded above. No production service
+run the current-branch multimodal-capable lanes and record each exact-image result before
+claiming live verification. No production service
 or data is authorized by these tests. See [multimodal policy and usage](multimodal.md).
 
 ## Supported deployment
 
 The practical target is Linux/POSIX, one configured principal, one static bank, one Better-enabled
-profile per process, one external Hindsight 0.8.5, 0.9.1, 0.9.2, 0.10.0, 0.10.2, 1.0.0, or 1.1.0 service under the tokenizer
+profile per process, one [supported Hindsight API release](#hindsight-compatibility) under the tokenizer
 policy above, and the normal Hermes memory-provider execution path. Other platforms and runtimes are best effort and do not block use in
 the intended environment.
 
 ## Exact 0.10.2 summary maintenance contract
 
-New operator maintenance, refresh and Knowledge Page surfaces require exactly 0.10.2, 1.0.0 or 1.1.0; other
+New operator maintenance, refresh and Knowledge Page surfaces require a version from the multimodal/summary list above; older
 versions retain existing supported recall/retain and 0.10.0 pilot behavior. Executable-source
 review at `5fc4ce20917b916240cef27c212c387a177f115b` covers `api/http.py` and
 `engine/memory_engine.py`: mental-model PATCH merges only explicitly set trigger fields and does

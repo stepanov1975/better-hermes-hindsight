@@ -53,7 +53,9 @@ class Transport:
         pass
 
 
-@pytest.mark.parametrize("version", ["0.10.2", "1.0.0", "1.1.0"])
+@pytest.mark.parametrize(
+    "version", ["0.10.2", "1.0.0", "1.1.0", "1.2.0", "1.2.1", "1.2.2", "1.2.3", "1.3.0"]
+)
 def test_attachment_recall_and_reflection_exact_wire(tmp_path: Path, version: str) -> None:
     config = load_config(
         tmp_path,
@@ -137,6 +139,10 @@ def test_reflection_collects_valid_handles_after_attachmentless_sources(
         "1.1.1",
         "1.1.0rc1",
         "v1.1.0",
+        "1.2.4",
+        "1.3.1",
+        "1.3.0rc1",
+        "v1.3.0",
     ],
 )
 def test_unsupported_multimodal_never_sends_caption(tmp_path: Path, version: str) -> None:
@@ -251,7 +257,9 @@ while True: time.sleep(.05)
 """
 
 
-@pytest.mark.parametrize("version", ["0.10.2", "1.0.0", "1.1.0"])
+@pytest.mark.parametrize(
+    "version", ["0.10.2", "1.0.0", "1.1.0", "1.2.0", "1.2.1", "1.2.2", "1.2.3", "1.3.0"]
+)
 @pytest.mark.parametrize("commit_before_disconnect", [False, True])
 def test_real_model_tool_process_restart_replays_immutable_original_bytes(
     tmp_path: Path, version: str, commit_before_disconnect: bool
@@ -359,6 +367,10 @@ def test_real_model_tool_process_restart_replays_immutable_original_bytes(
         "1.1.1",
         "1.1.0rc1",
         "v1.1.0",
+        "1.2.4",
+        "1.3.1",
+        "1.3.0rc1",
+        "v1.3.0",
     ],
 )
 def test_attachment_reads_gate_exact_version_without_changing_default_text(

@@ -7,6 +7,10 @@ For supported settings and migration guidance, see `docs/configuration.md`.
 
 ## Unreleased
 
+- Add exact Hindsight **1.2.0, 1.2.1, 1.2.2, 1.2.3, and 1.3.0** to the existing canary,
+  multimodal, mental-model, summary, and Knowledge Page compatibility gates and isolated live CI matrix.
+  Previous versions, tokenizer policy, and feature defaults are unchanged.
+
 ## 0.10.1 - 2026-11-13
 
 Source-only CI policy follow-up; runtime dependencies, provider behavior and feature defaults are

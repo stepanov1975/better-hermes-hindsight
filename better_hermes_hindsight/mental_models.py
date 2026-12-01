@@ -16,6 +16,7 @@ from .client import HindsightClientError
 from .config import BetterHindsightConfig
 from .formatting import CONTEXT_PREAMBLE, CONTEXT_SUFFIX, project_query
 from .redaction import redact_sensitive_text
+from .server_versions import MENTAL_MODEL_API_VERSIONS, MULTIMODAL_AND_SUMMARY_API_VERSIONS
 
 TOOL_NAME = "better_hindsight_mental_models"
 OUTPUT_MAX_BYTES = 16_384
@@ -42,7 +43,7 @@ def tool_schema() -> dict[str, Any]:
         "description": (
             "Explicit opt-in bank-wide mental-model list/read/create/status/refresh and "
             "Knowledge Page page_browse/page_search/page_read. New operations require "
-            "0.10.2, 1.0.0 or 1.1.0 and separate operator opt-ins. "
+            "0.10.2 or a supported 1.x release, plus separate operator opt-ins. "
             "Page search excludes standalone models. "
             "Refresh queues backend work and costs; it cannot edit definitions or policy. "
             "List first and reuse "
@@ -253,16 +254,17 @@ class MentalModels:
         version = await client.mental_model_request(
             "GET", "/version", decoder=lambda value: text(mapping(value).get("api_version"), 64)
         )
-        if version not in {"0.10.0", "0.10.2", "1.0.0", "1.1.0"}:
+        if version not in MENTAL_MODEL_API_VERSIONS:
             return (
-                '{"error":"Mental-model pilot requires Hindsight 0.10.0, 0.10.2, 1.0.0 or 1.1.0."}'
+                '{"error":"Mental-model pilot requires Hindsight 0.10.0, 0.10.2 '
+                'or a supported 1.x release."}'
             )
         action = args["action"]
         if action in {"refresh", "page_browse", "page_read", "page_search"}:
-            if version not in {"0.10.2", "1.0.0", "1.1.0"}:
+            if version not in MULTIMODAL_AND_SUMMARY_API_VERSIONS:
                 return (
                     '{"error":"Summary maintenance and Knowledge Pages require '
-                    'Hindsight 0.10.2, 1.0.0 or 1.1.0."}'
+                    'Hindsight 0.10.2 or a supported 1.x release."}'
                 )
             if action == "refresh":
                 async with self.lock:
@@ -297,7 +299,9 @@ class MentalModels:
         if action == "status":
             return await self.status(client, args["id"], args["operation_id"])
         async with self.lock:
-            return await self.create(client, args, modern=version in {"0.10.2", "1.0.0", "1.1.0"})
+            return await self.create(
+                client, args, modern=version in MULTIMODAL_AND_SUMMARY_API_VERSIONS
+            )
 
     def project(self, model: dict[str, Any], *, content: bool = False) -> dict[str, object]:
         if model.get("bank_id") != self.config.bank_id:
@@ -502,7 +506,8 @@ class MentalModels:
 
         if not modern and self.config.mental_models.creation != SummaryPolicy():
             return (
-                '{"error":"Configured creation policy requires Hindsight 0.10.2, 1.0.0 or 1.1.0."}'
+                '{"error":"Configured creation policy requires Hindsight 0.10.2 '
+                'or a supported 1.x release."}'
             )
         query = redact_sensitive_text(args["source_query"])
         model_id = stable_id(self.config, query)

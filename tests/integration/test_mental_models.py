@@ -88,7 +88,17 @@ class Server:
                                     "task_type": state.operation_type,
                                     "mental_model_id": state.operation_model,
                                 }
-                                if state.version in {"0.10.2", "1.0.0", "1.1.0"}
+                                if state.version
+                                in {
+                                    "0.10.2",
+                                    "1.0.0",
+                                    "1.1.0",
+                                    "1.2.0",
+                                    "1.2.1",
+                                    "1.2.2",
+                                    "1.2.3",
+                                    "1.3.0",
+                                }
                                 else {}
                             ),
                             "task_payload": {
@@ -182,7 +192,9 @@ def isolate(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]:
     reset_process_runtime_for_tests()
 
 
-@pytest.fixture(params=["0.10.0", "0.10.2", "1.0.0", "1.1.0"])
+@pytest.fixture(
+    params=["0.10.0", "0.10.2", "1.0.0", "1.1.0", "1.2.0", "1.2.1", "1.2.2", "1.2.3", "1.3.0"]
+)
 def server(request: pytest.FixtureRequest) -> Iterator[Server]:
     value = Server()
     value.version = request.param
@@ -373,6 +385,10 @@ def test_fixed_failures(tmp_path: Path, server: Server, fault: str) -> None:
         "1.1.1",
         "1.1.0rc1",
         "v1.1.0",
+        "1.2.4",
+        "1.3.1",
+        "1.3.0rc1",
+        "v1.3.0",
     ],
 )
 @pytest.mark.parametrize(
