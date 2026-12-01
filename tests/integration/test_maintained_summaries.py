@@ -329,7 +329,7 @@ def isolate(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]:
     reset_process_runtime_for_tests()
 
 
-@pytest.fixture(params=["0.10.2", "1.0.0", "1.1.0"])
+@pytest.fixture(params=["0.10.2", "1.0.0", "1.1.0", "1.2.0", "1.2.1", "1.2.2", "1.2.3", "1.3.0"])
 def server(request: pytest.FixtureRequest) -> Iterator[Server]:
     state = Server()
     state.version = request.param

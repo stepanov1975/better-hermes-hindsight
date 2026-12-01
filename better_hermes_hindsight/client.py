@@ -21,6 +21,7 @@ from .config import (
     RecallConfig,
     ReflectConfig,
 )
+from .server_versions import MULTIMODAL_AND_SUMMARY_API_VERSIONS
 from .telemetry import elapsed_milliseconds, emit_event
 
 HINDSIGHT_REQUEST_TIMEOUT_SECONDS = 300.0
@@ -738,10 +739,10 @@ class HindsightClientAdapter:
             ),
             decoder=lambda value: _required_exact(_exact_dict(value), "api_version", str),
         )
-        if version not in {"0.10.2", "1.0.0", "1.1.0"}:
+        if version not in MULTIMODAL_AND_SUMMARY_API_VERSIONS:
             raise HindsightClientError(
                 category,
-                "Better Hindsight multimodal requires Hindsight 0.10.2, 1.0.0 or 1.1.0.",
+                "Better Hindsight multimodal requires Hindsight 0.10.2 or a supported 1.x release.",
                 reason="schema_invalid",
             )
         self._multimodal_supported = True

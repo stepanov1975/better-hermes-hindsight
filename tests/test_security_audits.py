@@ -13,14 +13,8 @@ import pytest
 import yaml
 
 WORKFLOW = Path(__file__).resolve().parents[1] / ".github/workflows/security.yml"
-EXCEPTIONS = (
-    "CVE-2026-59951",
-    "CVE-2026-116684",
-    "CVE-2026-116685",
-    "CVE-2026-116686",
-    "CVE-2026-114603",
-)
-STRICT_MANIFESTS = ("requirements-audit.txt", "requirements-ci.txt", "runtime-requirements.txt")
+TOOLCHAIN_MANIFESTS = ("requirements-audit.txt", "requirements-ci.txt")
+AUDIT_MANIFESTS = (*TOOLCHAIN_MANIFESTS, "runtime-requirements.txt")
 
 
 @pytest.fixture
@@ -90,43 +84,34 @@ def run_audit(
     return result, args
 
 
-@pytest.mark.parametrize("manifest", ("requirements-security.txt", *STRICT_MANIFESTS))
-def test_only_scanner_manifest_receives_exact_exceptions(
+def test_ci_audits_the_ci_and_audit_toolchains_not_source_scanner_dependencies() -> None:
+    jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
+    assert set(jobs["toolchain-audit"]["strategy"]["matrix"]["manifest"]) == set(
+        TOOLCHAIN_MANIFESTS
+    )
+
+
+@pytest.mark.parametrize("manifest", AUDIT_MANIFESTS)
+def test_audits_use_the_expected_input_without_exceptions(
     audit_shell: tuple[Path, dict[str, str]], manifest: str
 ) -> None:
     result, args = run_audit(audit_shell, manifest)
-    expected = ["--progress-spinner", "off"]
-    if manifest == "requirements-security.txt":
-        for advisory in EXCEPTIONS:
-            expected.extend(("--ignore-vuln", advisory))
     target = str(audit_shell[0] / manifest) if manifest == "runtime-requirements.txt" else manifest
-    assert args == [*expected, "-r", target]
+    assert args == ["--progress-spinner", "off", "-r", target]
     assert result.returncode == 0, result.stderr
     if manifest == "runtime-requirements.txt":
         assert Path(target).read_text() == "example==1\n"
 
 
-def test_scanner_accepts_only_the_approved_findings(
-    audit_shell: tuple[Path, dict[str, str]],
+@pytest.mark.parametrize("manifest", AUDIT_MANIFESTS)
+def test_advisory_findings_remain_failures(
+    audit_shell: tuple[Path, dict[str, str]], manifest: str
 ) -> None:
-    result, _ = run_audit(audit_shell, "requirements-security.txt", EXCEPTIONS)
-    assert result.returncode == 0, result.stderr
-    result, _ = run_audit(
-        audit_shell, "requirements-security.txt", (*EXCEPTIONS, "UNKNOWN-ADVISORY")
-    )
+    result, _ = run_audit(audit_shell, manifest, ("SYNTHETIC-ADVISORY",))
     assert result.returncode == 1, result.stderr
 
 
-@pytest.mark.parametrize("manifest", STRICT_MANIFESTS)
-@pytest.mark.parametrize("advisory", EXCEPTIONS)
-def test_each_scanner_exception_still_fails_other_audits(
-    audit_shell: tuple[Path, dict[str, str]], manifest: str, advisory: str
-) -> None:
-    result, _ = run_audit(audit_shell, manifest, (advisory,))
-    assert result.returncode == 1, result.stderr
-
-
-@pytest.mark.parametrize("manifest", ("requirements-security.txt", *STRICT_MANIFESTS))
+@pytest.mark.parametrize("manifest", AUDIT_MANIFESTS)
 def test_audit_errors_remain_failures(
     audit_shell: tuple[Path, dict[str, str]], manifest: str
 ) -> None:

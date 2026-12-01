@@ -7,6 +7,22 @@ For supported settings and migration guidance, see `docs/configuration.md`.
 
 ## Unreleased
 
+## 0.11.0 - 2026-12-01
+
+Source-only Hermes Git-plugin snapshot. No production installation, migration, or restart is included.
+
+- Add exact Hindsight **1.2.0, 1.2.1, 1.2.2, 1.2.3, and 1.3.0** to the existing canary,
+  multimodal, mental-model, summary, and Knowledge Page compatibility gates and isolated live CI matrix.
+  Previous versions, tokenizer policy, and feature defaults are unchanged.
+- Keep `HINDSIGHT_API_TOKENIZER_ENCODING=cl100k_base` for the new versions. Each exact image passed
+  the synthetic live lifecycle with the mock LLM and real local embeddings/reranking. The test
+  reranker is bounded; the results do not establish production latency, hosted-model quality, or
+  migration safety. See the [compatibility notes](https://github.com/stepanov1975/better-hermes-hindsight/blob/v0.11.0/docs/compatibility.md#hindsight-120-through-130-local-reranking-latency).
+- Remove the non-required source-scanner dependency audit and its override list. Required source
+  scans and the remaining dependency audits still run. No dependency pins changed.
+
+**Full Changelog**: https://github.com/stepanov1975/better-hermes-hindsight/compare/v0.10.1...v0.11.0
+
 ## 0.10.1 - 2026-11-13
 
 Source-only CI policy follow-up; runtime dependencies, provider behavior and feature defaults are

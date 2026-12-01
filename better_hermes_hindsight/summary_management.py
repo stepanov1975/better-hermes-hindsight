@@ -26,6 +26,7 @@ from .mental_models import (
 )
 from .redaction import redact_sensitive_text
 from .runtime import create_operator_runtime
+from .server_versions import MULTIMODAL_AND_SUMMARY_API_VERSIONS
 from .summary_policy import SummaryPolicy, parse_policy, validate_fixed_policy
 
 POLICY_FLAGS = {
@@ -276,8 +277,11 @@ async def operator_call(
     version = await client.mental_model_request(
         "GET", "/version", decoder=lambda value: text(mapping(value).get("api_version"), 64)
     )
-    if version not in {"0.10.2", "1.0.0", "1.1.0"}:
-        return '{"error":"Operator summary maintenance requires Hindsight 0.10.2, 1.0.0 or 1.1.0."}'
+    if version not in MULTIMODAL_AND_SUMMARY_API_VERSIONS:
+        return (
+            '{"error":"Operator summary maintenance requires Hindsight 0.10.2 '
+            'or a supported 1.x release."}'
+        )
     pages = KnowledgePages(models.path)
     if action in {"create", "page_create"}:
         policy = parse_policy(args.get("policy", {}), base=models.config.mental_models.creation)
