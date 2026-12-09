@@ -7,6 +7,14 @@ Better Hermes Hindsight is an unofficial Hermes memory provider for supported ex
 
 The provider ID is `better_hindsight`, deliberately separate from bundled `hindsight`, so the existing provider and bank remain available for rollback.
 
+## 0.11.1 snapshot: Hermes v1.0.0
+
+Better Hindsight works with [Hermes v1.0.0](https://github.com/NousResearch/hermes-agent/releases/tag/v1.0.0)
+on Linux with Python 3.14 without a Hermes core patch. CI now checks that exact release alongside
+the existing Python 3.11–3.13 legacy lanes. The install commands, supported Hindsight API versions,
+and default-off features are unchanged. See [host compatibility](docs/compatibility.md) and
+[release notes](CHANGELOG.md#0111---2026-12-09).
+
 ## 0.11.0 snapshot: Hindsight 1.2.x and 1.3.0
 
 This source-only snapshot adds exact **Hindsight 1.2.0, 1.2.1, 1.2.2, 1.2.3, and 1.3.0** support.
@@ -88,8 +96,8 @@ Hermes Git plugin: no PyPI publication or uploaded wheel/sdist assets. See
 [immutable rollback](docs/rollback.md#restore-the-prior-better-snapshot). A source version alone
 does not prove that a release has been published or installed; verify the tag and deployed commit.
 
-**Merge is a release action:** a push to `main` that passes both pinned-Hermes and released
-v0.23.0 CI jobs automatically creates the version tag and publishes a GitHub source snapshot through
+**Merge is a release action:** a push to `main` that passes both pinned-Hermes and released-Hermes
+CI jobs automatically creates any new version tag and publishes a GitHub source snapshot through
 `release.yml`. That job does
 not wait for the separately scheduled/manual current-Hermes, live-Hindsight, or security workflows.
 Before merging a version change, verify the combined candidate against pinned/current Hermes,
@@ -472,7 +480,8 @@ The plugin packages the official hash-verified `cl100k_base` encoding table, so 
 query counting does not make a first-use network request outside the configured operation deadline.
 
 Compatibility is behavioral rather than an exact-commit runtime requirement. CI keeps the reviewed
-older host for Python 3.11–3.13 and released Hermes v0.23.0 for Python 3.14, while a weekly/manual
+older host for Python 3.11–3.13 and [released Hermes v1.0.0](https://github.com/NousResearch/hermes-agent/releases/tag/v1.0.0)
+for Python 3.14, while a weekly/manual
 Python 3.14 canary follows Hermes `main`. Isolated live lanes use the released host and record all
 resolved identities.
 This is not a guarantee for every Hermes revision; see [validation scope](docs/compatibility.md).
