@@ -7,6 +7,14 @@ Better Hermes Hindsight is an unofficial Hermes memory provider for supported ex
 
 The provider ID is `better_hindsight`, deliberately separate from bundled `hindsight`, so the existing provider and bank remain available for rollback.
 
+## 0.11.1 snapshot: Hermes v1.0.0
+
+Better Hindsight works with [Hermes v1.0.0](https://github.com/NousResearch/hermes-agent/releases/tag/v1.0.0)
+on Linux with Python 3.14 without a Hermes core patch. CI now checks that exact release alongside
+the existing Python 3.11–3.13 legacy lanes. The install commands, supported Hindsight API versions,
+and default-off features are unchanged. See [host compatibility](docs/compatibility.md) and
+[release notes](CHANGELOG.md#0111---2026-12-09).
+
 ## 0.11.0 snapshot: Hindsight 1.2.x and 1.3.0
 
 This source-only snapshot adds exact **Hindsight 1.2.0, 1.2.1, 1.2.2, 1.2.3, and 1.3.0** support.

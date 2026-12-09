@@ -7,6 +7,19 @@ For supported settings and migration guidance, see `docs/configuration.md`.
 
 ## Unreleased
 
+## 0.11.1 - 2026-12-09
+
+Source-only snapshot for the standard Hermes Git plugin; no deployment or gateway restart.
+
+- Validate the existing plugin on Linux and Python 3.14 against the exact
+  [Hermes v1.0.0 release](https://github.com/NousResearch/hermes-agent/releases/tag/v1.0.0) and use
+  that host for the released-host CI and isolated Hindsight jobs. Keep the legacy Python 3.11–3.13
+  lanes and scheduled Hermes `main` canary. No provider behavior, Hindsight supported versions,
+  dependency constraints, or feature defaults changed.
+- Update the pinned uv, Semgrep, and zizmor CI tooling carried forward from `main`.
+
+**Full Changelog**: https://github.com/stepanov1975/better-hermes-hindsight/compare/v0.11.0...v0.11.1
+
 ## 0.11.0 - 2026-12-01
 
 Source-only Hermes Git-plugin snapshot. No production installation, migration, or restart is included.
