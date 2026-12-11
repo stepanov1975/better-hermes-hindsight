@@ -7,6 +7,13 @@ Better Hermes Hindsight is an unofficial Hermes memory provider for supported ex
 
 The provider ID is `better_hindsight`, deliberately separate from bundled `hindsight`, so the existing provider and bank remain available for rollback.
 
+## 0.12.0 snapshot: private agents use Hermes access settings
+
+Desktop and messaging chats on a private Hermes agent no longer need a separate memory allowlist.
+Use `"access": "private_agent"` for an agent only you can use and let Hermes manage who can reach
+it. Upgrading does not widen access for any existing configuration. Recall still uses one
+configured bank, and retention remains opt-in.
+
 ## 0.11.1 snapshot: Hermes v1.0.0
 
 Better Hindsight works with [Hermes v1.0.0](https://github.com/NousResearch/hermes-agent/releases/tag/v1.0.0)
@@ -155,21 +162,15 @@ hermes plugins enable better_hindsight
 ```
 
 Create `$HERMES_HOME/better_hindsight/config.json` (normally
-`~/.hermes/better_hindsight/config.json`) with your endpoint, bank, and exact Hermes principal. For
-example, replace the placeholder principal with the platform and user ID used by your gateway:
+`~/.hermes/better_hindsight/config.json`) with your endpoint and bank. Use `"access": "private_agent"`
+only if both prompts and replies are private. Use private DMs for messaging: even if only you can
+prompt the agent in a group, other members can still see replies that use your memory.
 
 ```json
 {
   "api_url": "http://localhost:8888",
   "bank_id": "hermes",
-  "single_principal": true,
-  "allowed_principals": [
-    {
-      "platform": "telegram",
-      "identifier_kind": "user_id",
-      "identifier": "YOUR_USER_ID"
-    }
-  ],
+  "access": "private_agent",
   "planner": {
     "mode": "off"
   },
@@ -193,7 +194,10 @@ hermes better_hindsight status
 
 The provider should be `better_hindsight`, and status should report `"result":"ok"`. A fresh
 installation normally reports `"outbox":"uninitialized"` until the first retained turn; this is
-healthy. Confirm one synthetic recall before enabling retention. See the full
+healthy, but does not verify that a particular chat can use the bank. Confirm one synthetic recall
+from the chat you use before enabling retention. Existing private agents can [switch to Hermes
+access settings](docs/configuration.md#principal-authorization); the upgrade does not rewrite their
+configuration. See the full
 [installation](docs/installation.md) and [configuration](docs/configuration.md) guides for the
 remaining policy and verification options.
 
@@ -209,7 +213,7 @@ Compared with bundled Hindsight, this plugin deliberately focuses on:
 - opt-in automatic retention through a durable SQLite outbox;
 - semantic, independently decodable retention segments with per-occurrence event identity and timestamps;
 - stable replace-mode retries after timeout or restart;
-- explicit principal and destination policy;
+- Hermes-managed access for a private agent and an explicit bank destination;
 - operator status and mission management; and
 - privacy-safe structured diagnostics plus opt-in synthetic canary and alert-evaluator commands.
 
@@ -255,7 +259,7 @@ or retrieval quality.
 | Retry/document strategy | Stable IDs for every admitted occurrence segment, `update_mode="replace"`, destination binding, and bounded retry backoff | Session-scoped `update_mode="append"` where supported, with a process-unique document fallback for older APIs |
 | Read-after-write freshness | Eventual: an immediately following recall can race the outbox sender | Background prefetch can wait for the local writer and server-side async retain operations before recalling |
 | Model-facing tools | Bounded structured recall, default-off read-only reflection, durable local retain admission, compact passive queue status, and a default-off mental-model pilot; no caller-selected bank or policy overrides | Recall, retain, and reflect tools in tools or hybrid mode |
-| Routing and authorization | One static bank with an exact single-principal allowlist | Static or templated banks across profile, workspace, platform, user, or session contexts |
+| Routing and authorization | One static bank for a private agent; Hermes access settings in normal setup, with existing exact gateway restrictions still supported | Static or templated banks across profile, workspace, platform, user, or session contexts |
 | Bank policy operations | Explicit operator check/apply for retain and observations missions | No equivalent mission drift check/apply/readback operator command |
 | Operations | Automatic recall status indicator, passive outbox status, structured diagnostics, replay, synthetic canary, watchdog evaluator, and mission drift checks | Interactive setup, recall/retain status indicators, embedded-service lifecycle, and normal provider logs |
 

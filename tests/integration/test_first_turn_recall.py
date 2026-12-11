@@ -43,6 +43,8 @@ sys.meta_path.insert(0, BlockCanonicalPluginPackage())
 assert "better_hermes_hindsight" not in sys.modules
 
 scenario_name = sys.argv[1]
+desktop = scenario_name == "success_desktop"
+success = scenario_name in {"success", "success_desktop"}
 hermes_home = Path(sys.argv[2])
 current_query = sys.argv[3]
 error_sentinel = sys.argv[4]
@@ -96,7 +98,7 @@ async def scenario():
                 {
                     "api_url": server.base_url,
                     "bank_id": bank_id,
-                    "single_principal": True,
+                    "access": "private_agent",
                     "recall": {
                         "timeout_seconds": recall_timeout,
                         "input_max_chars": 4096,
@@ -132,7 +134,7 @@ sessions:
 """,
             encoding="utf-8",
         )
-        if scenario_name != "success":
+        if not success:
             server.arm_recall_fault(scenario_name)
 
         import run_agent
@@ -168,7 +170,8 @@ sessions:
                 quiet_mode=True,
                 skip_context_files=True,
                 skip_memory=False,
-                platform="cli",
+                platform="desktop" if desktop else "cli",
+                user_id="fixture-desktop-user" if desktop else None,
                 session_id="fixture-first-session",
                 enabled_toolsets=[],
                 disabled_toolsets=[],
@@ -263,7 +266,7 @@ sessions:
         assert CONTEXT_BEGIN_MARKER not in stored_user_content
         assert CONTEXT_SUFFIX not in stored_user_content
 
-        if scenario_name == "success":
+        if success:
             assert CONTEXT_PREAMBLE in user_content
             assert "fixture observation" in user_content
             assert user_content.count(CONTEXT_BEGIN_MARKER) == 1
@@ -369,10 +372,11 @@ def _run_scenario(
     return json.loads(completed.stdout.splitlines()[-1]), completed
 
 
+@pytest.mark.parametrize("scenario", ["success", "success_desktop"])
 def test_current_agent_first_turn_recalls_current_query_before_first_model_request(
-    tmp_path: Path,
+    tmp_path: Path, scenario: str
 ) -> None:
-    payload, _completed = _run_scenario(tmp_path, "success")
+    payload, _completed = _run_scenario(tmp_path, scenario)
 
     assert payload["events"] == [
         "initialize",

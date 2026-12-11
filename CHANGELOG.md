@@ -7,6 +7,19 @@ For supported settings and migration guidance, see `docs/configuration.md`.
 
 ## Unreleased
 
+## 0.12.0 - 2026-12-11
+
+Source-only snapshot for the standard Hermes Git plugin; no deployment or gateway restart.
+
+- `"access": "private_agent"` lets a private agent use Hermes's access settings without asking
+  for a second list of Desktop or messaging user IDs.
+- Existing allowlists and CLI-only configurations retain their current behavior. To adopt the new
+  setup, replace the legacy access settings only when the agent's prompts and replies are private.
+- Retention remains opt-in. Bank routing, dependencies, and supported Hermes and Hindsight releases
+  are unchanged.
+
+**Full Changelog**: https://github.com/stepanov1975/better-hermes-hindsight/compare/v0.11.1...v0.12.0
+
 ## 0.11.1 - 2026-12-09
 
 Source-only snapshot for the standard Hermes Git plugin; no deployment or gateway restart.

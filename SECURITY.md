@@ -18,7 +18,13 @@ history rewriting is not a substitute for rotation.
 
 ## Deployment boundary
 
-The supported deployment is a trusted Linux Hermes installation with one configured principal and an external service on one of the [supported Hindsight releases](docs/compatibility.md#hindsight-compatibility) (supported 0.10.0+ releases require server `HINDSIGHT_API_TOKENIZER_ENCODING=cl100k_base`). The configured Hindsight credential may have broader server permissions than the plugin exposes; `single_principal` is plugin policy, not server-side authorization.
+The supported deployment is a trusted Linux Hermes installation with one configured principal and an external service on one of the [supported Hindsight releases](docs/compatibility.md#hindsight-compatibility) (supported 0.10.0+ releases require server `HINDSIGHT_API_TOKENIZER_ENCODING=cl100k_base`). The configured Hindsight credential may have broader server permissions than the plugin exposes; the plugin's access configuration is not server-side authorization.
+
+With `"access": "private_agent"`, Better Hindsight trusts access to the private agent as configured
+in Hermes. An admitted session may recall the bank and, if enabled, retain eligible turns. Do not
+use this configuration on shared routes: restricting who can prompt does not restrict who can see
+group replies. Existing configurations, including legacy CLI-only configurations, are not migrated
+automatically. The plugin does not implement per-user or per-room banks.
 
 Install Better through the standard Hermes plugin lifecycle and use the least-privileged Hindsight credential available. Keep secrets in environment variables, never in repository configuration. Use HTTPS when the service crosses an untrusted network; plaintext HTTP is appropriate only on an explicitly trusted network.
 
