@@ -65,8 +65,9 @@ a gateway, or schedule its optional canary and watchdog.
 ## Configure
 
 Create the Better Hindsight configuration under the same Hermes home used by the rest of the
-current installation. Configure the endpoint, bank, API-key environment variable, principal, and
-policy as described in [configuration](configuration.md). Keep `planner.mode="off"`,
+current installation. Configure the endpoint, bank, and API-key environment variable as described in
+[configuration](configuration.md). A private agent uses Hermes access settings without a separate
+memory allowlist. Keep `planner.mode="off"`,
 `reflect.enabled=false`, and `retain.enabled=false` initially.
 
 ## Verify before retention
@@ -78,7 +79,7 @@ hermes better_hindsight status
 hermes better_hindsight missions check
 ```
 
-The plugin should appear as installed and enabled at version `0.10.1`, and `memory.provider` should be
+The plugin should appear as installed, and `memory.provider` should be
 `better_hindsight`. General-plugin enablement is required only for the optional planner companion; the
 memory-provider path remains separately selected through `memory.provider`. An absent outbox is reported
 as `uninitialized`; that is normal before the first admitted retained turn.

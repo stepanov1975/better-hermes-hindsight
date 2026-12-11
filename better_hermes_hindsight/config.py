@@ -104,6 +104,7 @@ _ROOT_KEYS = {
     "api_url",
     "api_key",
     "bank_id",
+    "access",
     "single_principal",
     "allowed_principals",
     "recall",
@@ -408,7 +409,8 @@ class BetterHindsightConfig:
     api_key: str | None = field(default=None, repr=False)
     bank_id: str = field(default=DEFAULT_BANK_ID, repr=False)
     single_principal: bool = False
-    allowed_principals: tuple[AllowedPrincipal, ...] = field(default=(), repr=False)
+    # None delegates access to Hermes; an empty tuple keeps legacy gateway memory off.
+    allowed_principals: tuple[AllowedPrincipal, ...] | None = field(default=(), repr=False)
     recall: RecallConfig = field(default_factory=RecallConfig)
     planner: PlannerConfig = field(default_factory=PlannerConfig)
     reflect: ReflectConfig = field(default_factory=ReflectConfig)
@@ -472,17 +474,17 @@ class BetterHindsightConfig:
         user_id_alt: str | None = None,
         agent_context: str | None = None,
     ) -> MemoryAuthorization:
-        """Authorize only exact tuples built from real gateway initialization values."""
-        identity_authorized = False
-        if self.single_principal and platform:
-            allowed = {principal.as_tuple() for principal in self.allowed_principals}
-            candidates: list[tuple[str, IdentifierKind, str]] = []
-            if user_id:
-                candidates.append((platform, "user_id", user_id))
-            if user_id_alt:
-                candidates.append((platform, "user_id_alt", user_id_alt))
-            identity_authorized = any(candidate in allowed for candidate in candidates)
-        return self._authorization(identity_authorized, agent_context)
+        """Use Hermes access for a private profile unless the operator chose a restriction."""
+        if not self.single_principal or not platform or not (user_id or user_id_alt):
+            return self._authorization(False, agent_context)
+        if self.allowed_principals is None:
+            return self._authorization(True, agent_context)
+        allowed = {principal.as_tuple() for principal in self.allowed_principals}
+        return self._authorization(
+            (platform, "user_id", user_id) in allowed
+            or (platform, "user_id_alt", user_id_alt) in allowed,
+            agent_context,
+        )
 
     def authorize_cli(self, *, agent_context: str | None = None) -> MemoryAuthorization:
         """Authorize CLI memory only under the explicit single-principal assertion."""
@@ -531,8 +533,16 @@ def load_config(
     api_url = normalize_api_url(merged.get("api_url", DEFAULT_API_URL))
     api_key = _parse_api_key(merged.get("api_key"))
     bank_id = _parse_bank_id(merged.get("bank_id", DEFAULT_BANK_ID))
-    single_principal = _parse_bool(merged.get("single_principal", False), "single_principal")
-    principals = _parse_principals(merged.get("allowed_principals", ()))
+    principals: tuple[AllowedPrincipal, ...] | None
+    if "access" in merged:
+        _parse_literal(merged["access"], "access", ("private_agent",))
+        if "single_principal" in merged or "allowed_principals" in merged:
+            raise _error("access cannot be combined with single_principal or allowed_principals")
+        single_principal = True
+        principals = None
+    else:
+        single_principal = _parse_bool(merged.get("single_principal", False), "single_principal")
+        principals = _parse_principals(merged.get("allowed_principals", ()))
     recall = _parse_recall(merged.get("recall", {}))
     planner = _parse_planner(home, merged.get("planner", {}))
     reflect = _parse_reflect(merged.get("reflect", {}))
@@ -551,7 +561,10 @@ def load_config(
     diagnostics = _parse_diagnostics(home, merged.get("diagnostics", {}))
 
     if retain.observation_scopes == ((),) and not single_principal:
-        raise _error("retain.observation_scopes='shared' requires explicit single_principal=true")
+        raise _error(
+            "retain.observation_scopes='shared' requires access='private_agent' "
+            "or single_principal=true"
+        )
     if (
         recall.enabled
         and planner.mode != "off"

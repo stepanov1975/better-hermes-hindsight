@@ -63,14 +63,7 @@ This example uses only synthetic/local values and contains no API key. Retention
 {
   "api_url": "http://localhost:8888",
   "bank_id": "example-test-bank",
-  "single_principal": true,
-  "allowed_principals": [
-    {
-      "platform": "example-gateway",
-      "identifier_kind": "user_id",
-      "identifier": "example-user"
-    }
-  ],
+  "access": "private_agent",
   "recall": {
     "enabled": true,
     "timeout_seconds": 3.5,
@@ -429,8 +422,9 @@ timeout does not guarantee backend model cancellation or refund work/cost alread
 | --- | --- | --- |
 | `api_url` | `http://localhost:8888` | HTTP/HTTPS, host required, no credentials/query/fragment |
 | `bank_id` | `hermes` | Non-empty exact string |
-| `single_principal` | `false` | Must be explicitly `true` to authorize CLI or gateway memory |
-| `allowed_principals` | `[]` | Exact `(platform, identifier_kind, identifier)` tuples |
+| `access` | omitted | Set to `"private_agent"` to use Hermes access settings; valid only for a private agent. Do not combine with the legacy settings below. |
+| `single_principal` | `false` | Legacy one-person setting; `true` enables CLI access and requires a matching `allowed_principals` entry for gateway access |
+| `allowed_principals` | `[]` | Legacy restriction using exact `(platform, identifier_kind, identifier)` tuples; `[]` disables gateway memory |
 | `recall.enabled` | `true` | Boolean |
 | `recall.timeout_seconds` | `3.5` | Greater than zero, at most 30 seconds |
 | `recall.input_max_chars` | `4096` | 1 through 65,536 characters |
@@ -491,10 +485,11 @@ remote bank configuration. `better_hindsight missions apply --confirm` updates o
 that are drifted or remotely missing, sends at most one PATCH, preserves an unconfigured allowlisted
 field exactly, and requires fresh exact readback.
 
-Mission commands require `single_principal=true` regardless of recall or retention enablement and use
-`retain.timeout_seconds` as one total remote-operation deadline. Mission values, endpoint, bank,
-credential, Hermes path, and raw SDK errors never appear in command JSON. Omitting both mission
-values makes apply a fixed no-write error; it does not infer or install default policy.
+Mission commands require `access="private_agent"` or legacy `single_principal=true` regardless of
+recall or retention enablement and use `retain.timeout_seconds` as one total remote-operation deadline.
+Mission values, endpoint, bank, credential, Hermes path, and raw SDK errors never appear in command
+JSON. Omitting both mission values makes apply a fixed no-write error; it does not infer or install
+default policy.
 
 For automatic retention, this deadline is consumed by the sender around one remote synchronous retain
 attempt; it is not a user-response deadline. Remote work never runs inside the released `sync_turn()`
@@ -590,22 +585,31 @@ replacing the supported Hindsight 0.8.5/0.9.1/0.9.2 server defaults:
 Omitted `retain.observation_scopes` likewise remains `null`, preserving the SDK/server default.
 `shared` and `[[]]` normalize to the same typed global scope. Bare `[]` is rejected because Hindsight
 silently interprets it as `combined`; write `combined` explicitly. `shared` additionally requires
-`single_principal=true`.
+`access="private_agent"` or legacy `single_principal=true`.
 
 ## Principal authorization
 
-The current provider uses one static bank and credential for one explicitly asserted principal. It has no per-user bank router.
+The provider uses one static bank and credential. With `"access": "private_agent"`, the plugin
+relies on Hermes to admit sessions for the private agent.
+Desktop and messaging chats with a platform and user identity from Hermes can use the bank without
+re-entering user IDs. This is not a way to share the agent without sharing access to its memory:
+configure access in Hermes before enabling the provider. Both prompts and replies need to be
+private. Use private DMs for messaging or disable shared chat routes in Hermes. An owner-only
+sender rule does not make group replies private; other members may still see recalled content.
+The plugin does not verify Hermes's sharing settings or route different users to different banks.
 
-- CLI is authorized only when `single_principal=true`.
-- Gateway authorization requires an exact configured platform plus either a `user_id` tuple or a
-  separate `user_id_alt` tuple. The two identifier kinds are never interchangeable.
-- A missing or unlisted identifier disables recall, reflection, and retain before any client call.
-- `agent_context` is a separate execution-context string. It never establishes identity. An
-  authorized non-`primary` context may recall or reflect but cannot retain.
-- `single_principal=false` disables memory even if a tuple happens to match.
-
-Multiple exact tuples may represent the same asserted principal, but configuration cannot route
-different users to different banks.
+- `"access": "private_agent"` works for the CLI as well as Hermes-admitted gateway sessions.
+- A missing gateway platform or user identity disables memory for that session.
+- An upgrade leaves legacy configurations unchanged. `single_principal=false` disables memory;
+  `true` allows CLI memory and limits gateway memory to exact platform and `user_id` or `user_id_alt`
+  matches in `allowed_principals`. An omitted or empty list keeps the legacy agent CLI-only.
+- To switch an existing **private** agent to Hermes-managed access, first confirm other people cannot
+  use the agent or see its replies. Replace `single_principal` and `allowed_principals` with
+  `"access": "private_agent"`. Mixing the old and new settings is rejected
+  rather than silently expanding access. If rolling back after switching, also restore the prior
+  access settings; older versions do not recognize `access`.
+- `agent_context` never establishes identity. An authorized non-`primary` context may recall or
+  reflect but cannot retain. Retention still requires `retain.enabled=true`.
 
 ## Retention construction and local admission
 

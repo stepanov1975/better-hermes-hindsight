@@ -523,6 +523,7 @@ def test_complete_typed_configuration_round_trips(tmp_path: Path) -> None:
         injected={"outbox": {"busy_timeout_seconds": 0.0001}},
     )
     assert tiny_timeout.outbox.busy_timeout_ms == 1
+    assert config.allowed_principals is not None
     assert config.allowed_principals[0].as_tuple() == (
         "sample-gateway",
         "user_id",
@@ -1001,6 +1002,72 @@ def test_shared_scope_requires_explicit_single_principal(tmp_path: Path) -> None
             environ={},
             injected={"retain": {"observation_scopes": "shared"}},
         )
+
+
+@pytest.mark.parametrize("platform", ["desktop", "telegram"])
+def test_private_profile_uses_hermes_gateway_access_without_a_second_allowlist(
+    tmp_path: Path, platform: str
+) -> None:
+    config = load_config(
+        hermes_home=tmp_path,
+        environ={},
+        injected={"access": "private_agent", "retain": {"enabled": True}},
+    )
+
+    access = config.authorize_gateway(
+        platform=platform, user_id="host-session-user", agent_context="primary"
+    )
+
+    assert access.recall_enabled is True
+    assert access.retain_enabled is True
+
+
+@pytest.mark.parametrize("legacy_list", [{}, {"allowed_principals": []}])
+def test_legacy_cli_only_config_still_disables_gateway_memory(
+    tmp_path: Path, legacy_list: dict[str, object]
+) -> None:
+    config = load_config(
+        hermes_home=tmp_path,
+        environ={},
+        injected={"single_principal": True, **legacy_list},
+    )
+
+    assert not config.authorize_gateway(
+        platform="desktop", user_id="host-session-user"
+    ).memory_enabled
+    assert config.authorize_cli().memory_enabled
+
+
+@pytest.mark.parametrize("legacy", [{"single_principal": False}, {"allowed_principals": []}])
+def test_private_agent_policy_does_not_override_a_legacy_restriction(
+    tmp_path: Path, legacy: dict[str, object]
+) -> None:
+    with pytest.raises(ConfigError, match="access cannot be combined"):
+        load_config(
+            hermes_home=tmp_path,
+            environ={},
+            injected={"access": "private_agent", **legacy},
+        )
+
+
+def test_hermes_managed_access_preserves_identity_and_write_boundaries(tmp_path: Path) -> None:
+    private = load_config(
+        hermes_home=tmp_path,
+        environ={},
+        injected={"access": "private_agent", "retain": {"enabled": True}},
+    )
+    default = load_config(hermes_home=tmp_path, environ={})
+
+    assert not default.authorize_gateway(
+        platform="desktop", user_id="host-session-user"
+    ).memory_enabled
+    assert not private.authorize_gateway(platform="desktop", agent_context="primary").memory_enabled
+    assert not private.authorize_gateway(platform=None, user_id="host-session-user").memory_enabled
+    secondary = private.authorize_gateway(
+        platform="desktop", user_id_alt="host-session-user", agent_context="secondary"
+    )
+    assert secondary.recall_enabled
+    assert not secondary.retain_enabled
 
 
 def test_gateway_authorization_uses_exact_platform_and_identifier_kind(
