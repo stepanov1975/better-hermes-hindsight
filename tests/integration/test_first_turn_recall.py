@@ -156,11 +156,12 @@ sessions:
         # Otherwise host initialization probes port 9 outside the recall deadline.
         with (
             patch.object(ollama_module, "query_ollama_num_ctx", return_value=None),
-            patch(f"{tools_module}.get_tool_definitions", return_value=[]),
+            # Older hosts append provider tools directly to the returned list.
+            patch(f"{tools_module}.get_tool_definitions", side_effect=lambda *a, **kw: []),
             patch(f"{tools_module}.check_toolset_requirements", return_value={}),
             patch.object(AIAgent, "_create_openai_client"),
         ):
-            agent = AIAgent(
+            agent_kwargs = dict(
                 api_key=model_secret_sentinel,
                 base_url="http://127.0.0.1:9/v1",
                 provider="openai",
@@ -173,9 +174,27 @@ sessions:
                 platform="desktop" if desktop else "cli",
                 user_id="fixture-desktop-user" if desktop else None,
                 session_id="fixture-first-session",
-                enabled_toolsets=[],
+                enabled_toolsets=["memory"] if desktop else [],
                 disabled_toolsets=[],
             )
+            agent = AIAgent(**agent_kwargs)
+            if desktop:
+                from agent.system_prompt import build_system_prompt
+
+                # A denied session can share the authorized session's process-wide policy.
+                denied = AIAgent(**{**agent_kwargs, "user_id": None, "session_id": "denied"})
+                try:
+                    assert denied._memory_manager.has_tool("better_hindsight_recall")
+                    assert not any(
+                        n.startswith("better_hindsight_") for n in denied.valid_tool_names
+                    )
+                    assert build_system_prompt(denied).count(expected_system_prompt_block) <= 1
+                    assert denied._memory_manager.build_system_prompt() == ""
+                finally:
+                    await asyncio.to_thread(denied.close)
+                assert {n for n in agent.valid_tool_names if n.startswith("better_hindsight_")} == {
+                    "better_hindsight_recall", "better_hindsight_status",
+                }
         agent.client = MagicMock()
         from hermes_cli.plugins import get_plugin_auxiliary_tasks
 
@@ -248,8 +267,8 @@ sessions:
             if message.get("role") == "system"
         ]
         assert sum(
-            isinstance(content, str) and expected_system_prompt_block in content
-            for content in system_contents
+            content.count(expected_system_prompt_block)
+            for content in system_contents if isinstance(content, str)
         ) == 1
         non_system = [message for message in request_messages if message.get("role") != "system"]
         assert [message.get("role") for message in non_system] == ["user"]

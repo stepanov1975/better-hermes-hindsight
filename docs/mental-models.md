@@ -32,8 +32,9 @@ recall/reflection. Hindsight direct-ID reads do not enforce those tags, and list
 equivalent to all supported recall scopes. Do not remove an intended scope just to enable this
 pilot. Leave it off until proper scope parity is supported.
 
-The stable schema remains advertised before initialization and when disabled, matching the other
-provider tools. Disabled, unauthorized, invalid, or shut-down calls do not perform HTTP requests.
+Hermes discovers the tool route before initialization, but only an authorized session with the
+pilot enabled advertises the tool to the model. Disabled, unauthorized, invalid, or shut-down
+calls do not perform HTTP requests.
 Only explicit authorized pilot calls check `/version`; an exact API version from the [mental-model support list](compatibility.md#hindsight-compatibility) is required.
 Older supported automatic recall/retain behavior is unchanged.
 

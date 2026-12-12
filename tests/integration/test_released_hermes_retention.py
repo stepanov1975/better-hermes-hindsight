@@ -241,13 +241,11 @@ def _released_retention_harness(
             agent_context="primary",
         )
         assert [registered.name for registered in manager.providers] == ["better_hindsight"]
-        assert [schema["name"] for schema in provider.get_tool_schemas()] == [
-            "better_hindsight_recall",
-            "better_hindsight_reflect",
+        assert [schema["name"] for schema in manager.get_all_tool_schemas()] == [
             "better_hindsight_retain",
             "better_hindsight_status",
-            "better_hindsight_mental_models",
         ]
+        # Hermes still routes pre-registered names; handlers must reject disabled calls.
         assert manager.has_tool("better_hindsight_recall") is True
         assert manager.has_tool("better_hindsight_reflect") is True
         assert manager.has_tool("better_hindsight_retain") is True

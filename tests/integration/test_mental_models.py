@@ -260,6 +260,10 @@ def call(manager: MemoryManager, args: dict[str, Any]) -> dict[str, Any]:
 def test_manager_queued_status_read_and_exact_reuse(tmp_path: Path, server: Server) -> None:
     host = manager(tmp_path, server)
     assert host.has_tool(TOOL_NAME)
+    assert {schema["name"] for schema in host.get_all_tool_schemas()} == {
+        "better_hindsight_status",
+        TOOL_NAME,
+    }
     assert not server.requests  # no version check/prefetch at initialization
     assert call(host, {"action": "list"})["total"] == 0
     created = call(host, CREATE)
@@ -298,6 +302,7 @@ def test_disabled_and_unauthorized_no_io(
 ) -> None:
     host = manager(tmp_path, server, enabled=enabled, create=create, authorized=authorized)
     assert host.has_tool(TOOL_NAME)
+    assert host.get_all_tool_schemas() == []
     assert "error" in call(host, {"action": "list"})
     assert "error" in call(host, CREATE)
     assert not server.requests

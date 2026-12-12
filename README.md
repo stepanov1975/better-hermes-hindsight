@@ -208,8 +208,9 @@ Compared with bundled Hindsight, this plugin deliberately focuses on:
 - bounded recall for the **current** user query, with a default-off context-aware planner that bypasses
   first turns and can later skip, reuse existing conversational context, or issue one rewritten historical
   query;
-- five bounded model tools for recall, opt-in read-only reflection, durable retention admission,
-  compact passive queue status, and an opt-in mental-model list/read/create/status pilot;
+- up to five bounded model tools for recall, opt-in read-only reflection, durable retention admission,
+  compact passive queue status, and an opt-in mental-model list/read/create/status pilot. Only tools
+  enabled for the current session are shown to the model;
 - opt-in automatic retention through a durable SQLite outbox;
 - semantic, independently decodable retention segments with per-occurrence event identity and timestamps;
 - stable replace-mode retries after timeout or restart;
@@ -378,7 +379,8 @@ planner keys.
 
 `better_hindsight_mental_models` adds explicit `list`, `read`, `create`, and `status` actions.
 A direct read reuses an existing generated summary without requesting another reflect synthesis.
-The schema is stable even when disabled; calls require the existing authorized fixed-bank principal.
+The model sees this tool only when enabled for an authorized session. Calls still require the
+existing authorized fixed-bank principal.
 No startup/version probe, automatic prefetch, or local scheduler is added. Separately opt-in
 refresh and page reads, plus confirmed operator edit/delete commands, are available on the [summary-capable releases](docs/compatibility.md#hindsight-compatibility).
 Exact 0.10.2 support preserves the same narrow payload and 500-token projection; other unreviewed

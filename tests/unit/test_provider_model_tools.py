@@ -181,6 +181,10 @@ def test_reflect_tool_returns_redacted_untrusted_context_for_secondary_handle(
 
     provider = BetterHindsightMemoryProvider(system_prompt_section_registrar=register_policy)
     _initialize(provider, tmp_path, context="secondary")
+    assert [schema["name"] for schema in provider.get_tool_schemas()] == [
+        "better_hindsight_reflect",
+        "better_hindsight_status",
+    ]
 
     raw = provider.handle_tool_call(
         "better_hindsight_reflect",
