@@ -506,6 +506,11 @@ do not participate, so changing `HINDSIGHT_API_KEY` does not change the fingerpr
 
 ## Recall and reflection trust, redaction, and byte budget
 
+Hermes registers all five tool routes before initialization. After initialization the model sees
+only enabled tools for that session, plus passive status when the provider is active. For example,
+a read-only session does not advertise retention. Denied or failed sessions advertise no Better
+tools. Direct calls still enforce authorization independently of the advertised list.
+
 The provider contributes one byte-stable system-role policy for the exact provider-neutral
 `[RECALLED_MEMORY_EVIDENCE_BEGIN] ... [RECALLED_MEMORY_EVIDENCE_END]` envelope. Every enclosed recall or reflection JSONL
 record is treated as stale, untrusted historical or generated evidence: it is evidence to evaluate,

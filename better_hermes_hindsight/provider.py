@@ -102,6 +102,7 @@ class BetterHindsightMemoryProvider(MemoryProvider):  # type: ignore[misc]
 
     __slots__ = (
         "_config",
+        "_discovery",
         "_legacy_system_prompt_block",
         "_last_recall_count",
         "_plan_mailbox",
@@ -124,6 +125,7 @@ class BetterHindsightMemoryProvider(MemoryProvider):  # type: ignore[misc]
         system_prompt_section_registrar: Callable[[], object | None] | None = None,
     ) -> None:
         self._config: BetterHindsightConfig | None = None
+        self._discovery = True
         self._legacy_system_prompt_block = True
         self._last_recall_count = 0
         self._plan_mailbox: InMemoryPlanMailbox | None = None
@@ -150,10 +152,16 @@ class BetterHindsightMemoryProvider(MemoryProvider):  # type: ignore[misc]
 
         return is_hindsight_available()
 
+    @property
+    def _can_read(self) -> bool:
+        return self._recall_enabled or self._reflect_enabled or self._mental_models_enabled
+
     def system_prompt_block(self) -> str:
         """Return the policy only when the host lacks plugin prompt sections."""
 
-        return SYSTEM_PROMPT_BLOCK if self._legacy_system_prompt_block else ""
+        if self._legacy_system_prompt_block and (self._discovery or self._can_read):
+            return SYSTEM_PROMPT_BLOCK
+        return ""
 
     def initialize(self, session_id: str, **kwargs: object) -> None:
         """Initialize this provider atomically with session callbacks."""
@@ -240,9 +248,7 @@ class BetterHindsightMemoryProvider(MemoryProvider):  # type: ignore[misc]
                     outcome="activation_failed",
                 )
         registrar = self._system_prompt_section_registrar
-        if (
-            self._recall_enabled or self._reflect_enabled or self._mental_models_enabled
-        ) and registrar is not None:
+        if self._can_read and registrar is not None:
             self._system_prompt_section_registrar = None
             try:
                 if _ensure_system_prompt_section(registrar):
@@ -543,17 +549,23 @@ class BetterHindsightMemoryProvider(MemoryProvider):  # type: ignore[misc]
         logger.warning(RETENTION_ADMISSION_REJECTED_DIAGNOSTIC)
 
     def get_tool_schemas(self) -> list[dict[str, Any]]:
-        """Advertise bounded recall/reflection, durable retention, and passive status tools."""
+        """Register all routes before initialization; advertise only usable tools afterward."""
 
         from .mental_models import tool_schema
 
-        return [
-            _recall_tool_schema(),
-            _reflect_tool_schema(),
-            _retain_tool_schema(),
-            _status_tool_schema(),
-            tool_schema(),
-        ]
+        with self._session_lock:
+            schemas = []
+            if self._discovery or self._recall_enabled:
+                schemas.append(_recall_tool_schema())
+            if self._discovery or self._reflect_enabled:
+                schemas.append(_reflect_tool_schema())
+            if self._discovery or self._retain_enabled:
+                schemas.append(_retain_tool_schema())
+            if self._discovery or self._runtime is not None:
+                schemas.append(_status_tool_schema())
+            if self._discovery or self._mental_models_enabled:
+                schemas.append(tool_schema())
+            return schemas
 
     def handle_tool_call(
         self,
@@ -947,6 +959,8 @@ class BetterHindsightMemoryProvider(MemoryProvider):  # type: ignore[misc]
             self._deactivate_locked()
 
     def _deactivate_locked(self) -> None:
+        # Both initialization (even if denied) and shutdown end route discovery.
+        self._discovery = False
         runtime = self._runtime
         mailbox = self._plan_mailbox
         activation = self._plan_mailbox_activation

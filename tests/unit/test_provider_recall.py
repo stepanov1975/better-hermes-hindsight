@@ -1919,6 +1919,8 @@ def test_gateway_authorization_uses_separate_identity_kwargs_and_current_query_o
     provider.shutdown()
     assert handle.close_calls == 1
     assert provider.prefetch("after shutdown") == ""
+    assert provider.get_tool_schemas() == []
+    assert provider.system_prompt_block() == ""
 
 
 def test_prefetch_sends_only_the_configured_token_bounded_query(
@@ -2046,6 +2048,7 @@ def test_missing_or_malformed_config_stays_inactive_with_fixed_nonleaking_diagno
     assert acquire_calls == 0
     assert missing.prefetch("query") == ""
     assert malformed.prefetch("query") == ""
+    assert missing.get_tool_schemas() == malformed.get_tool_schemas() == []
     assert caplog.messages.count(CONFIG_INACTIVE_DIAGNOSTIC) == 2
     assert sentinel not in caplog.text
     assert str(tmp_path) not in caplog.text
@@ -2076,6 +2079,7 @@ def test_runtime_conflict_is_inactive_sanitized_and_does_not_construct_second_cl
 
     assert len(factory.clients) == 1
     assert conflicting.prefetch("query") == ""
+    assert conflicting.get_tool_schemas() == []
     assert caplog.messages == [RUNTIME_INACTIVE_DIAGNOSTIC]
     assert "different-fixture-bank" not in caplog.text
     sibling.close()

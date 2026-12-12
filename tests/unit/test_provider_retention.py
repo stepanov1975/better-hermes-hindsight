@@ -416,12 +416,10 @@ def test_retain_only_primary_acquires_runtime_admits_and_keeps_prefetch_empty(
     assert len(configs) == 1
     assert provider.prefetch("recall stays disabled") == ""
     assert [schema["name"] for schema in provider.get_tool_schemas()] == [
-        "better_hindsight_recall",
-        "better_hindsight_reflect",
         "better_hindsight_retain",
         "better_hindsight_status",
-        "better_hindsight_mental_models",
     ]
+    assert provider.system_prompt_block() == ""
     assert handle.admissions == [
         ("callback-session", "synthetic direct user", "synthetic direct assistant", 3)
     ]
@@ -460,6 +458,7 @@ def test_disabled_nonprimary_and_unauthorized_retain_only_handles_are_inert(
     caplog.set_level(logging.WARNING)
 
     _initialize_cli(provider, tmp_path, context=context)
+    assert provider.get_tool_schemas() == []
     provider.sync_turn("synthetic user", "synthetic assistant", session_id="session")
 
     assert provider.prefetch("query") == ""
@@ -484,6 +483,10 @@ def test_secondary_recall_handle_acquires_runtime_but_retention_stays_inert(
     caplog.set_level(logging.WARNING)
 
     _initialize_cli(provider, tmp_path, context="secondary")
+    assert [schema["name"] for schema in provider.get_tool_schemas()] == [
+        "better_hindsight_recall",
+        "better_hindsight_status",
+    ]
     provider.sync_turn("synthetic user", "synthetic assistant", session_id="session")
 
     assert len(configs) == 1
