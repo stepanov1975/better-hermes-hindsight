@@ -39,7 +39,8 @@ important.
 
 1. When planner mode is `shadow` or `active`, the standalone companion's `pre_llm_call` hook bypasses
    ordinary Hermes-identified first turns so the provider performs direct-query recall. Exact current-row
-   host metadata for `delegation_closeout`/`internal_notification` instead supplies a deterministic `skip`
+   host metadata for [recognized notifications](docs/configuration.md#typed-internal-messages)
+   instead supplies a deterministic `skip`
    without Jev or rewriting, including on first turns; shadow still recalls and off remains unchanged.
    Missing or ambiguous provenance fails open, never inferred from text. On later ordinary turns it
    excludes trivial prompts and strips skill scaffolding using Hermes's own query normalization. It
@@ -85,7 +86,7 @@ identity backward; bounded pending and stale-parent state retain an out-of-order
 arrives. Same-session reset or rewind clears plans. Exact profile, session, and current-query identity plus
 monotonic expiry, an atomic publication deadline, and consume-once deletion prevents a consumed, late, or sibling plan from leaking into a later
 turn. After validating current session/turn identity, every hook clears that session's prior plans
-before configuration or model work, so an early return cannot expose an older plan. Queries above the planner's
+before configuration or model work, so an early return cannot expose an older plan. Ordinary queries above the planner's
 absolute maximum skip planning before hashing. Hermes acquires its conversation-scoped turn lease before
 this hook, so same-session turns cannot overlap. Deadline and expiry clocks are sampled only while holding
 the registry lock. Missing state falls back to direct-query recall, and process exit removes all handoff state
@@ -171,7 +172,8 @@ be text-redacted and cross the configured model/provider boundary. See [multimod
 ### Retention
 
 1. Hermes invokes `sync_turn()` after a completed turn.
-2. The provider verifies retention, context, and principal policy.
+2. The provider verifies retention, context, and principal policy. It skips confirmed machine-only
+   notifications when current-turn metadata is available, without storing the supplied transcript.
 3. It captures one local event ID and fixed-width UTC occurrence time for the automatic admission,
    redacts the turn, and builds either one complete turn record or role/paragraph-bounded records that
    are each independently decodable. Adjacent complete paragraphs are packed together up to the
@@ -244,7 +246,7 @@ one Better-enabled profile per process, one supported external Hindsight service
 Hermes-home/outbox pathname topology, and the normal Hermes memory-provider lifecycle. Passive status
 is an operational snapshot under that model, not a defense
 against concurrent pathname replacement or an adversarial local writer. `codex_app_server`, universal
-provenance beyond the typed planner exclusions, automatic migration/deletion, and cross-platform sender election are outside the initial
+provenance beyond the typed notification exclusions, automatic migration/deletion, and cross-platform sender election are outside the initial
 product. They do not block use in the intended environment.
 
 ## Explicit maintained summaries and Knowledge Pages

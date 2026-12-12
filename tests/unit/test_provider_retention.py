@@ -10,7 +10,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
-from typing import NoReturn, cast
+from typing import Any, NoReturn, cast
 
 import pytest
 
@@ -427,6 +427,112 @@ def test_retain_only_primary_acquires_runtime_admits_and_keeps_prefetch_empty(
     provider.shutdown()
     provider.shutdown()
     assert handle.close_calls == 1
+
+
+@pytest.mark.parametrize(
+    "kind",
+    [
+        "internal_notification",
+        "delegation_closeout",
+        "process_complete",
+        "async_delegation_complete",
+    ],
+)
+@pytest.mark.parametrize("wrap", [False, True])
+def test_retain_only_excludes_proven_notification_from_full_turn_transcript(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    kind: str,
+    wrap: bool,
+) -> None:
+    _write_profile(tmp_path, recall_enabled=False, retain_enabled=True)
+    handle = _ProviderHandle()
+    monkeypatch.setattr(provider_module, "acquire_process_runtime", lambda _config: handle)
+    provider = BetterHindsightMemoryProvider()
+    _initialize_cli(provider, tmp_path, context="primary")
+    caplog.set_level(logging.INFO, logger=provider_module.__name__)
+    query = "Synthetic machine-only notice " + "x" * (12 * 1024)
+    answer = "Synthetic notice reply"
+    messages: list[dict[str, Any]] = [
+        {"role": "user", "content": "Earlier ordinary question"},
+        {"role": "assistant", "content": "Earlier ordinary answer"},
+        {
+            "role": "user",
+            "content": ("[Sun 2026-09-20 19:07:33 UTC] " if wrap else "") + query,
+            "display_kind": kind,
+            "api_content": "Synthetic model-side scaffold",
+        },
+        {"role": "assistant", "content": None, "tool_calls": [{"id": "synthetic-call"}]},
+        {"role": "tool", "content": "Synthetic private tool response"},
+        {"role": "assistant", "content": answer},
+    ]
+    try:
+        provider.sync_turn(query, answer, session_id="callback-session", messages=messages)
+        assert handle.admissions == []
+        assert f'"notification_kind":"{kind}"' in caplog.text
+        assert '"outcome":"notification_excluded"' in caplog.text
+        private = ("Synthetic machine-only notice", answer, "callback-session", "Synthetic private")
+        assert all(text not in caplog.text for text in private)
+    finally:
+        provider.shutdown()
+
+
+@pytest.mark.parametrize(
+    "variant",
+    [
+        "untyped",
+        "new-user",
+        "mixed",
+        "summary",
+        "ambiguous",
+        "no-transcript",
+        "tail",
+        "stale-answer",
+        "mid-tool",
+        "mixed-chain",
+        "long-loop",
+    ],
+)
+def test_retain_only_preserves_unproven_turns(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    variant: str,
+) -> None:
+    _write_profile(tmp_path, recall_enabled=False, retain_enabled=True)
+    handle = _ProviderHandle()
+    monkeypatch.setattr(provider_module, "acquire_process_runtime", lambda _config: handle)
+    provider = BetterHindsightMemoryProvider()
+    _initialize_cli(provider, tmp_path, context="primary")
+    query = "[Internal notification] Synthetic real user question?"
+    answer = "Synthetic real user reply"
+    typed = {"role": "user", "content": query, "display_kind": "internal_notification"}
+    ordinary = {
+        "role": "user",
+        "content": query,
+        "display_metadata": {"display_kind": "process_complete"},
+    }
+    reply = {"role": "assistant", "content": answer}
+    fixtures: dict[str, list[dict[str, Any]] | None] = {
+        "untyped": [ordinary, reply],
+        "new-user": [typed, reply, ordinary, reply],
+        "mixed": [ordinary, typed, reply],
+        "summary": [typed, {**typed, "_compressed_summary_has_user_turn": False}, reply],
+        "ambiguous": [{**typed, "content": query + " Another input", "api_content": query}, reply],
+        "no-transcript": None,
+        "tail": [typed, {**reply, "content": "Different assistant"}],
+        "stale-answer": [typed, {**reply, "content": "Earlier reply"}, reply],
+        "mid-tool": [ordinary, {"role": "tool", "content": "result"}, typed, reply],
+        "mixed-chain": [ordinary, typed, typed, reply],
+        "long-loop": [typed, *([{"role": "tool", "content": "result"}] * 128), reply],
+    }
+    try:
+        provider.sync_turn(query, answer, session_id="callback-session", messages=fixtures[variant])
+        assert [admission[:3] for admission in handle.admissions] == [
+            ("callback-session", query, answer)
+        ]
+    finally:
+        provider.shutdown()
 
 
 @pytest.mark.parametrize(

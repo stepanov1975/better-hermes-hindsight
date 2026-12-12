@@ -147,7 +147,10 @@ def test_rebind_is_atomic_and_invalidates_old_session_plans(tmp_path: Path) -> N
     mailbox.deactivate(token=token)
 
 
-def test_turn_start_bridges_an_asynchronous_session_rotation(tmp_path: Path) -> None:
+@pytest.mark.parametrize("notification", [False, True])
+def test_turn_start_bridges_an_asynchronous_session_rotation(
+    tmp_path: Path, notification: bool
+) -> None:
     mailbox = InMemoryPlanMailbox(tmp_path)
     first_activation = mailbox.activate(session_id="parent")
     delayed_activation = mailbox.activate(session_id="parent")
@@ -156,13 +159,15 @@ def test_turn_start_bridges_an_asynchronous_session_rotation(tmp_path: Path) -> 
     assert owner is not None
     assert not mailbox.is_active(session_id="parent")
     assert mailbox.is_active(session_id="child")
+    query = "Synthetic notice " + "x" * (12 * 1024) if notification else "Why?"
     assert mailbox.reserve(
-        source_query="Why?",
+        source_query=query,
         session_id="child",
         parent_session_id="parent",
         turn_id="turn-child",
         mode="active",
         owner_token=owner,
+        notification=notification,
     )
     assert mailbox.finalize(
         turn_id="turn-child",
@@ -171,7 +176,13 @@ def test_turn_start_bridges_an_asynchronous_session_rotation(tmp_path: Path) -> 
         rewritten_query=None,
         owner_token=owner,
     )
-    assert mailbox.consume(source_query="Why?", session_id="parent") is not None
+    if notification:
+        assert mailbox.consume_notification(source_query=query, session_id="parent") is not None
+        assert mailbox.consume_notification(source_query=query, session_id="child") is None
+    else:
+        # A long-prompt probe must not consume the normal plan or its rotation redirect.
+        assert mailbox.consume_notification(source_query="x" * 12_288, session_id="parent") is None
+        assert mailbox.consume(source_query=query, session_id="parent") is not None
     mailbox.rebind(token=delayed_activation, new_session_id="child")
 
     next_owner = mailbox.begin_turn(session_id="child", turn_id="turn-next")
@@ -497,14 +508,18 @@ def test_query_mismatch_closes_and_removes_the_current_reservation(tmp_path: Pat
     mailbox.deactivate(token=activation)
 
 
-@pytest.mark.parametrize("action", ["skip", "reuse"])
+@pytest.mark.parametrize(
+    ("action", "notification"), [("skip", False), ("reuse", False), ("skip", True)]
+)
 def test_suppression_cannot_finalize_after_planner_deadline(
-    tmp_path: Path, action: PlanAction
+    tmp_path: Path, action: PlanAction, notification: bool
 ) -> None:
     clock = _Clock(10.0)
     mailbox = InMemoryPlanMailbox(tmp_path, monotonic=clock)
 
     token = mailbox.activate(session_id="session-a")
+    owner = mailbox.begin_turn(session_id="session-a", turn_id="turn-timeout")
+    assert owner is not None
     assert mailbox.reserve(
         source_query="Why?",
         session_id="session-a",
@@ -512,6 +527,8 @@ def test_suppression_cannot_finalize_after_planner_deadline(
         turn_id="turn-timeout",
         mode="active",
         publish_timeout_seconds=0.5,
+        owner_token=owner,
+        notification=notification,
     )
 
     clock.value = 10.5
@@ -520,6 +537,7 @@ def test_suppression_cannot_finalize_after_planner_deadline(
         mode="active",
         action=action,
         rewritten_query=None,
+        owner_token=owner,
     )
     assert mailbox.consume(source_query="Why?", session_id="session-a") is None
     mailbox.deactivate(token=token)

@@ -94,6 +94,25 @@ names are `better_hindsight.http_request`, `better_hindsight.client_lifecycle`,
 `better_hindsight.admission`, `better_hindsight.sender_attempt`, and
 `better_hindsight.sender_loop`.
 
+`better_hindsight.recall` identifies `source` (`automatic` or `tool`). When known, `result_count`
+counts server candidates even if formatting fails. `formatted_result_count` counts records returned
+by Better after selection and `truncated_count` counts those shortened to fit the byte budget.
+An omitted duplicate is not a
+truncation. Empty and failed retrievals report zero formatted and truncated records. These counts
+describe provider output, not whether Hermes accepted it or the model used it.
+
+For a recognized notification, `better_hindsight.recall_planner` reports `internal_message` when
+the skip plan is published. `better_hindsight.admission` reports `notification_excluded` when the
+completed turn is excluded from automatic retention. Both include the host's `notification_kind`,
+not the notification text. A planner bypass is not evidence that a retrieval happened.
+
+On the second consecutive failed automatic retrieval, Better sends one short-lived warning through
+Hermes's optional `notice_callback`. An empty or successful automatic retrieval ends the incident.
+Planner skips, explicit tools and retention do not affect the count. The count is local to the
+provider session, not shared across chats or persisted across restarts. Delivery depends on the
+active driver. Delivery is asynchronous, with one slot and no queue: a busy, missing or failing
+callback can lose a warning but cannot delay prefetch or shutdown. No additional probe is made.
+
 ### Replayable slow-recall capture
 
 When `diagnostics.enabled=true`, Better additionally stores the exact bounded projected query and

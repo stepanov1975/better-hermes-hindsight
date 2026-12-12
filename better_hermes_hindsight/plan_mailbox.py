@@ -23,6 +23,8 @@ from typing import Literal, cast
 PlanMode = Literal["shadow", "active"]
 PlanAction = Literal["skip", "reuse", "recall"]
 
+# Bounds exact notification identity work independently of the model capsule.
+MAX_NOTIFICATION_QUERY_CHARS = 65_536
 _PLAN_MAX_AGE_SECONDS = 10.0
 _SHARED_REGISTRY_MODULE = "_better_hermes_hindsight_plan_registry_v1"
 
@@ -52,6 +54,7 @@ class _StoredPlan:
     owner_token: str | None = None
     evaluation_id: str | None = None
     publish_before: float | None = None
+    notification: bool = False
     action: PlanAction | None = None
     rewritten_query: str | None = None
 
@@ -240,6 +243,7 @@ class InMemoryPlanMailbox:
         evaluation_id: str | None = None,
         publish_timeout_seconds: float | None = None,
         owner_token: str | None = None,
+        notification: bool = False,
     ) -> bool:
         """Reserve one active turn before starting its bounded planner call."""
 
@@ -248,6 +252,10 @@ class InMemoryPlanMailbox:
         _require_text(session_id, "session_id")
         _require_text(turn_id, "turn_id")
         _require_mode(mode)
+        if notification and (
+            owner_token is None or len(source_query) > MAX_NOTIFICATION_QUERY_CHARS
+        ):
+            return False
         if publish_timeout_seconds is not None and (
             not math.isfinite(publish_timeout_seconds) or publish_timeout_seconds <= 0
         ):
@@ -283,6 +291,7 @@ class InMemoryPlanMailbox:
                 owner_token=owner_token,
                 publish_before=publish_before,
                 evaluation_id=evaluation_id,
+                notification=notification,
             )
             return True
 
@@ -312,6 +321,7 @@ class InMemoryPlanMailbox:
                 or plan.action is not None
                 or plan.mode != mode
                 or plan.owner_token != owner_token
+                or (plan.notification and action != "skip")
             ):
                 return False
             if plan.publish_before is not None and now >= plan.publish_before:
@@ -348,6 +358,20 @@ class InMemoryPlanMailbox:
     ) -> RecallPlan | None:
         """Consume the newest exact plan and fence all matching late workers."""
 
+        return self._consume(source_query, session_id, on_evaluation=on_evaluation)
+
+    def consume_notification(self, *, source_query: str, session_id: str) -> RecallPlan | None:
+        """Try the typed skip lane without opening ordinary oversized queries to plans."""
+        return self._consume(source_query, session_id, notifications_only=True)
+
+    def _consume(
+        self,
+        source_query: str,
+        session_id: str,
+        *,
+        on_evaluation: Callable[[str], None] | None = None,
+        notifications_only: bool = False,
+    ) -> RecallPlan | None:
         _require_text(source_query, "source_query")
         _require_text(session_id, "session_id")
         with self._registry.lock:
@@ -356,10 +380,17 @@ class InMemoryPlanMailbox:
             if state is None:
                 return None
             self._purge_expired(state, now)
-            resolved = self._resolve_active_session(state, session_id)
+            resolved = self._resolve_active_session(
+                state, session_id, consume_redirect=not notifications_only
+            )
             if resolved is None:
                 return None
             effective_session_id, redirected_turn_id = resolved
+            if notifications_only:
+                current = state.current_turns.get(effective_session_id)
+                plan = state.plans.get(current[0]) if current is not None else None
+                if plan is None or not plan.notification:
+                    return None
             current_turn = state.current_turns.pop(effective_session_id, None)
             current_turn_id: str | None = None
             current_plan: _StoredPlan | None = None
@@ -465,11 +496,15 @@ class InMemoryPlanMailbox:
 
     @staticmethod
     def _resolve_active_session(
-        state: _HomeState, session_id: str
+        state: _HomeState, session_id: str, *, consume_redirect: bool = True
     ) -> tuple[str, str | None] | None:
         if session_id in state.activations.values():
             return session_id, None
-        redirected = state.redirects.pop(session_id, None)
+        redirected = (
+            state.redirects.pop(session_id, None)
+            if consume_redirect
+            else state.redirects.get(session_id)
+        )
         if redirected is None:
             return None
         target_session_id, turn_id = redirected

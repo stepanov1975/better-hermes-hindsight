@@ -19,6 +19,7 @@ import importlib
 import json
 import socket
 import sys
+from functools import wraps
 from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
@@ -39,8 +40,12 @@ scenario = sys.argv[2]
 mode = sys.argv[3]
 kind = sys.argv[4]
 first_turn = sys.argv[5] == "True"
-internal = scenario in {"internal", "timestamp"}
+long_turn = scenario == "long_notification"
+internal = scenario in {"internal", "timestamp"} or (long_turn and bool(kind))
 query = "[System: Delegation Closeout] Synthetic worker completed the backup review."
+if long_turn:
+    query = (query + " " + "Synthetic test result. " * 600)[:12000]
+    assert len(query) == 12000
 started, release = Event(), Event()
 decisions, rewrites, models = [], [], []
 
@@ -68,14 +73,14 @@ async def run():
     server = FakeHindsightServer(bank_id="fixture-bank", disposable_bank_id="fixture-disposable",
         error_sentinel="synthetic-error-must-not-leak", expected_api_key=None)
     await server.start()
-    agent = None
+    agent = runtime = None
     try:
         config = {
             "api_url": server.base_url, "bank_id": "fixture-bank", "single_principal": True,
-            "retain": {"enabled": False},
+            "retain": {"enabled": long_turn, "segment_max_bytes": 16384, "timeout_seconds": 5.0},
             "recall": {"timeout_seconds": 1.0},
             "planner": {"mode": mode, "rewrite": "shadow", "timeout_seconds": 1.0},
-            "evaluation": {"enabled": True},
+            "evaluation": {"enabled": not long_turn},
         }
         config_dir = home / "better_hindsight"
         config_dir.mkdir(parents=True, exist_ok=True)
@@ -116,6 +121,26 @@ sessions:
         evaluation = importlib.import_module(package + ".evaluation")
         mailbox = planner.InMemoryPlanMailbox(home)
 
+        sync_done = Event()
+        synced = []
+        if long_turn:
+            # Keep admitted rows observable even if the sender has already started.
+            server.arm_retain_fault("delay")
+            sync_turn = provider.sync_turn
+
+            @wraps(sync_turn)
+            def observe_sync(user_content, assistant_content, **kwargs):
+                try:
+                    current = next((row for row in reversed(kwargs.get("messages") or [])
+                                    if row.get("role") == "user"), {})
+                    synced.append((user_content == query, current.get("content") == user_content,
+                                   current.get("display_kind")))
+                    return sync_turn(user_content, assistant_content, **kwargs)
+                finally:
+                    sync_done.set()
+
+            provider.sync_turn = observe_sync
+
         def model_call(api_kwargs, **_kwargs):
             models.append(api_kwargs)
             if scenario == "blocked":
@@ -130,6 +155,9 @@ sessions:
         if scenario in {"ordinary_same", "summary", "summary_merged"}:
             history[0] = {"role":"user", "content":query,
                           "display_kind":"delegation_closeout"}
+        if long_turn and not internal:
+            # An earlier identically worded typed row cannot classify the human prompt.
+            history[0] = {"role":"user", "content":query, "display_kind":"process_complete"}
         options = {}
         if internal:
             options = {"persist_user_display_kind":kind,
@@ -147,6 +175,9 @@ sessions:
         def observe_staging(**kwargs):
             assert kwargs["user_message"] == query
             current = kwargs["conversation_history"][-1]
+            if long_turn:
+                assert current["role"] == "user" and current["content"] == query
+                assert current.get("display_kind") == (kind or None)
             if scenario == "timestamp":
                 assert current["content"] == api_query
                 assert current["display_kind"] == kind
@@ -187,7 +218,25 @@ sessions:
         assert result["completed"] is True
         assert len(models) == 1
         assert staged == [True], "staging assertions must not be swallowed by hook dispatch"
-        if internal:
+        queued = None
+        if long_turn:
+            assert await asyncio.to_thread(sync_done.wait, 3), "host did not finish sync_turn"
+            assert synced == [(True, True, kind or None)], ("sync_turn provenance", synced)
+            management = importlib.import_module(package + ".management")
+            config = importlib.import_module(package + ".config").load_config(home)
+            # Passive status can refuse a snapshot during the sender's claim transaction.
+            for _ in range(20):
+                status = management.status(config).payload
+                if "counts" in status:
+                    break
+                await asyncio.sleep(0.01)
+            assert "counts" in status, status
+            queued = sum(status["counts"].values())
+            recalls = sum(row.path.endswith("/recall") for row in server.records)
+            assert (recalls, queued) == ((0, 0) if internal else (1, 1)), (recalls, queued)
+            if internal:
+                assert not decisions and not rewrites
+        elif internal:
             rows = [m for m in result["messages"] if m.get("role") == "user"]
             assert rows[-1]["display_kind"] == kind
             assert rows[-1]["content"] == query
@@ -214,29 +263,33 @@ sessions:
         assert await asyncio.to_thread(evaluation.drain_evaluation_for_tests)
         rows = [json.loads(p.read_text()) for p in
                 (home / "better_hindsight/planner_evaluation").glob("*.json")]
-        if mode != "off":
+        if internal:
+            assert not rows, "typed notifications must not enter private planner capture"
+        elif mode != "off" and not long_turn:
             groups = {}
             for row in rows:
                 groups.setdefault(row["correlation_id"], {})[row["stage"]] = row
             assert len(groups) == len(models)
             for stages in groups.values():
                 assert {"input", "decision", "retrieval"} <= stages.keys()
-                if internal:
-                    assert stages["decision"]["outcome"] == "internal_message"
-                    assert "rewrite" not in stages
             if scenario == "blocked":
                 assert sum(s["rewrite"]["outcome"] == "busy" for s in groups.values()) == 1
+        server.release_retain_delay()
         await asyncio.to_thread(agent.close)
         agent = None
         assert await asyncio.to_thread(runtime.finalize_process_runtime)
         return {"scenario":scenario, "mode":mode, "decisions":len(decisions),
                 "rewrites":len(rewrites), "models":len(models),
-                "recalls":len(server.records),
+                "recalls":sum(row.path.endswith("/recall") for row in server.records),
+                "queued":queued,
                 "host":str(Path(sys.modules["run_agent"].__file__).resolve())}
     finally:
         release.set()
+        server.release_retain_delay()
         if agent is not None:
             await asyncio.to_thread(agent.close)
+            if runtime is not None:
+                await asyncio.to_thread(runtime.finalize_process_runtime)
         await server.close()
 
 print(json.dumps(asyncio.run(run()), sort_keys=True))
@@ -292,6 +345,21 @@ def test_timestamped_internal_real_host_turn(
     tmp_path: Path, mode: str, kind: str, first_turn: bool
 ) -> None:
     test_real_host_planner_turn_path(tmp_path, "timestamp", mode, kind, first_turn)
+
+
+@pytest.mark.parametrize(
+    "kind",
+    [
+        "process_complete",
+        "async_delegation_complete",
+        "internal_notification",
+        "delegation_closeout",
+        "",
+    ],
+    ids=["process", "async-delegation", "notification", "closeout", "ordinary"],
+)
+def test_long_notification_recall_and_retention_on_real_host(tmp_path: Path, kind: str) -> None:
+    test_real_host_planner_turn_path(tmp_path, "long_notification", "active", kind)
 
 
 _HANDOFF_SCRIPT = r"""
