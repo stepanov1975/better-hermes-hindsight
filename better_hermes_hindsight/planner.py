@@ -4,11 +4,9 @@ from __future__ import annotations
 
 import json
 import logging
-import re
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime
 from pathlib import Path
 from typing import Protocol, cast
 
@@ -25,6 +23,7 @@ from .config import (
 )
 from .evaluation import EvaluationCapture, model_metadata
 from .jev import JevDecisionError, decide_memory
+from .notifications import match_notification_row, notification_kind
 from .plan_mailbox import (
     InMemoryPlanMailbox,
     PlanAction,
@@ -97,59 +96,17 @@ def _clip_text(text: str, maximum: int) -> str:
     return f"{text[:head]}{_CLIP_MARKER}{text[-tail:]}" if tail else text[:head]
 
 
-_INTERNAL_DISPLAY_KINDS = ("delegation_closeout", "internal_notification")
-_DISPLAY_TIMESTAMP_MAX_CHARS = 64
-_DISPLAY_TIMESTAMP = re.compile(
-    r"\[(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) "
-    r"(?P<date>[0-9]{4}-[0-9]{2}-[0-9]{2}) "
-    r"(?P<time>[0-9]{2}:[0-9]{2}:[0-9]{2})"
-    r"(?: [A-Za-z0-9_+/:\-]{1,32})?\] "
-)
-
-
-def _is_internal_message(message: Mapping[str, object]) -> bool:
-    # These are host transcript fields, never parsed from user text or api_content.
-    return message.get("display_kind") in _INTERNAL_DISPLAY_KINDS
-
-
-def _current_is_internal(current: str, history: object) -> bool:
-    if not isinstance(history, (list, tuple)) or not history:
-        return False
-    row = history[-1]
-    # Summary provenance describes summarized history, not whether its carrier also
-    # contains a live ask. Never cross that boundary to inherit an older row's kind.
-    if (
-        not isinstance(row, Mapping)
-        or row.get("role") != "user"
-        or "_compressed_summary" in row
-        or "_compressed_summary_has_user_turn" in row
-        or not _is_internal_message(row)
-    ):
-        return False
-    content = row.get("content")
-    if not isinstance(content, str):
-        return False
-    if content == current:
-        return True
-    # The gateway can stage rendered API text while passing the clean persistence
-    # override as current. Recognize one presentation wrapper, never body provenance.
-    extra = len(content) - len(current)
-    if not 0 < extra <= _DISPLAY_TIMESTAMP_MAX_CHARS:
-        return False
-    match = _DISPLAY_TIMESTAMP.fullmatch(content[:extra])
-    if match is None:
-        return False
-    try:
-        datetime.fromisoformat(match["date"] + "T" + match["time"])
-    except ValueError:
-        return False
-    return content[extra:] == current
+def _current_notification_kind(current: str, history: object) -> str | None:
+    # Never search backward for provenance when the terminal row is ambiguous.
+    if isinstance(history, (list, tuple)) and history:
+        return match_notification_row(current, history, len(history) - 1)
+    return None
 
 
 def _safe_history_message(message: object, *, maximum: int) -> tuple[str, str] | None:
     if not isinstance(message, Mapping):
         return None
-    if _is_internal_message(message):
+    if notification_kind(message) is not None:
         return None
     role = message.get("role")
     if role not in {"user", "assistant"}:
@@ -310,29 +267,38 @@ class RecallPlanner:
         except (PlanMailboxError, ValueError):
             return
         if not isinstance(current, str) or not current:
+            self._emit_bypass("empty_input")
             return
-        internal = len(current) <= MAX_PLANNER_QUERY_CHARS and _current_is_internal(
-            current, kwargs.get("conversation_history")
-        )
-        if kwargs.get("is_first_turn") is True and not internal:
+        history = kwargs.get("conversation_history")
+        kind = _current_notification_kind(current, history)
+        if kwargs.get("is_first_turn") is True and kind is None:
+            self._emit_bypass("first_turn")
             return
         # Match MemoryManager.prefetch_all's query identity before bounding,
         # hashing, or sending user text to the auxiliary model.
         current = extract_user_instruction_from_skill_message(current)
         if not current:
+            self._emit_bypass("empty_input")
             return
-        if len(current) > MAX_PLANNER_QUERY_CHARS:
+        if kind is None and len(current) > MAX_PLANNER_QUERY_CHARS:
+            self._emit_bypass("input_too_large")
             return
-        if is_trivial_prompt(current):
+        if kind is None and is_trivial_prompt(current):
+            self._emit_bypass("trivial_input")
             return
 
         try:
             config = load_config(self._hermes_home)
         except (ConfigError, OSError):
+            self._emit_bypass("config_unavailable")
             return
         if config.planner.mode == "off" or not config.recall.enabled:
             return
-        if len(current) > config.planner.history_max_chars or not current.strip():
+        if kind is None and len(current) > config.planner.history_max_chars:
+            self._emit_bypass("input_too_large")
+            return
+        if not current.strip():
+            self._emit_bypass("empty_input")
             return
 
         try:
@@ -342,6 +308,7 @@ class RecallPlanner:
             scrub = getattr(memory_manager, "_redact_for_provider", None)
             source_query = cast(str, scrub(current)) if scrub is not None else current
         except Exception:
+            self._emit_bypass("identity_unavailable")
             return
 
         try:
@@ -351,18 +318,41 @@ class RecallPlanner:
                 parent_session_id=parent,
                 turn_id=turn_id,
                 mode=config.planner.mode,
-                evaluation_id=owner_token if config.evaluation.enabled else None,
+                evaluation_id=owner_token if kind is None and config.evaluation.enabled else None,
                 publish_timeout_seconds=config.planner.timeout_seconds,
                 owner_token=owner_token,
+                notification=kind is not None,
             ):
+                self._emit_bypass("handoff_unavailable")
                 return
         except (PlanMailboxError, ValueError):
+            self._emit_bypass("handoff_unavailable")
+            return
+
+        started_at = self._monotonic()
+        if kind is not None:
+            try:
+                published = mailbox.finalize(
+                    turn_id=turn_id,
+                    mode=config.planner.mode,
+                    action="skip",
+                    rewritten_query=None,
+                    owner_token=owner_token,
+                )
+            except PlanMailboxError:
+                published = False
+            self._emit(
+                config,
+                started_at,
+                outcome="internal_message" if published else "mailbox_unavailable",
+                action="skip" if published else "none",
+                kind=kind,
+            )
             return
 
         capture = EvaluationCapture(config, owner_token)
-        started_at = self._monotonic()
         deadline = started_at + config.planner.timeout_seconds
-        capsule = _build_capsule(current, kwargs.get("conversation_history"), config.planner)
+        capsule = _build_capsule(current, history, config.planner)
         decision: _PlanDecision | None
 
         try:
@@ -377,20 +367,10 @@ class RecallPlanner:
             remaining_timeout = deadline - self._monotonic()
             if remaining_timeout <= 0:
                 raise TimeoutError
-            if internal:
-                # Deterministic host provenance, not a Jev decision. Mode and mailbox
-                # deadline/consume-once policy are unchanged, including shadow observation.
-                decision = _PlanDecision("skip")
-                capture.stage("decision", outcome="internal_message", action="skip", metadata={})
-            else:
-                decision = self._jev_plan(
-                    serialized_capsule, source_query, config.planner, deadline, capture
-                )
-            outcome = (
-                "internal_message"
-                if internal
-                else ("planned" if decision is not None else "invalid")
+            decision = self._jev_plan(
+                serialized_capsule, source_query, config.planner, deadline, capture
             )
+            outcome = "planned" if decision is not None else "invalid"
         except Exception:
             decision = None
             outcome = "failed"
@@ -548,6 +528,16 @@ class RecallPlanner:
             ),
         )
 
+    @staticmethod
+    def _emit_bypass(reason: str) -> None:
+        emit_event(
+            logger,
+            "better_hindsight.recall_planner",
+            outcome="bypassed",
+            reason=reason,
+            action="none",
+        )
+
     def _emit(
         self,
         config: BetterHindsightConfig,
@@ -555,9 +545,10 @@ class RecallPlanner:
         *,
         outcome: str,
         action: str,
-        history: Mapping[str, object],
+        history: Mapping[str, object] | None = None,
+        kind: str | None = None,
     ) -> None:
-        recent = history.get("recent_conversation")
+        recent = history.get("recent_conversation") if history is not None else None
         history_messages = len(recent) if isinstance(recent, list) else 0
         emit_event(
             logger,
@@ -569,6 +560,7 @@ class RecallPlanner:
             fallback="direct_recall" if action == "none" else "none",
             mode=config.planner.mode,
             outcome=outcome,
+            **({"notification_kind": kind} if kind is not None else {}),
         )
 
 

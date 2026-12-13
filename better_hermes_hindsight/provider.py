@@ -8,7 +8,7 @@ import threading
 import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 from agent.memory_provider import MemoryProvider, RecallStatus
 
@@ -21,11 +21,12 @@ from .evaluation import EvaluationCapture
 from .formatting import (
     RECALL_TRUST_LABEL,
     SYSTEM_PROMPT_BLOCK,
-    format_recall_context_with_records,
+    format_recall_context_with_selected_results_and_provenance,
     format_reflection_context,
     project_query,
 )
 from .management import status
+from .notifications import completed_notification_kind
 from .outbox import AdmissionStatus
 from .plan_mailbox import InMemoryPlanMailbox, PlanMailboxError
 from .runtime import (
@@ -39,6 +40,7 @@ from .telemetry import elapsed_milliseconds, emit_event
 logger = logging.getLogger(__name__)
 
 _SYSTEM_PROMPT_SECTION_LOCK = threading.Lock()
+_NOTICE_SLOT = threading.Lock()
 _system_prompt_section_registration: object | None = None
 
 CONFIG_INACTIVE_DIAGNOSTIC = "Better Hindsight is inactive: configuration could not be loaded."
@@ -105,6 +107,8 @@ class BetterHindsightMemoryProvider(MemoryProvider):  # type: ignore[misc]
         "_discovery",
         "_legacy_system_prompt_block",
         "_last_recall_count",
+        "_notice_callback",
+        "_recall_failures",
         "_plan_mailbox",
         "_plan_mailbox_activation",
         "_pending_session_switches",
@@ -128,6 +132,8 @@ class BetterHindsightMemoryProvider(MemoryProvider):  # type: ignore[misc]
         self._discovery = True
         self._legacy_system_prompt_block = True
         self._last_recall_count = 0
+        self._notice_callback: Callable[[object], object] | None = None
+        self._recall_failures = 0
         self._plan_mailbox: InMemoryPlanMailbox | None = None
         self._plan_mailbox_activation: str | None = None
         self._pending_session_switches: dict[str, tuple[str, bool, bool]] = {}
@@ -231,6 +237,9 @@ class BetterHindsightMemoryProvider(MemoryProvider):  # type: ignore[misc]
 
         self._config = config
         self._recall_enabled = authorization.recall_enabled
+        notice = kwargs.get("notice_callback")
+        if self._recall_enabled and callable(notice):
+            self._notice_callback = notice
         self._reflect_enabled = authorization.reflect_enabled
         self._mental_models_enabled = authorization.mental_models_enabled
         self._retain_enabled = authorization.retain_enabled
@@ -306,6 +315,8 @@ class BetterHindsightMemoryProvider(MemoryProvider):  # type: ignore[misc]
         mailbox = self._plan_mailbox
         activation = self._plan_mailbox_activation
         if new_session_id == old_session_id:
+            if reset:
+                self._recall_failures = 0
             if (reset or rewound) and mailbox is not None:
                 try:
                     mailbox.clear_session_plans(session_id=new_session_id)
@@ -327,6 +338,7 @@ class BetterHindsightMemoryProvider(MemoryProvider):  # type: ignore[misc]
                 self._plan_mailbox_activation = None
         if accepted:
             self._session_id = new_session_id
+            self._recall_failures = 0
         return accepted
 
     def _drain_session_switches_locked(self) -> None:
@@ -375,6 +387,7 @@ class BetterHindsightMemoryProvider(MemoryProvider):  # type: ignore[misc]
 
         started_at = time.monotonic()
         deadline = started_at + config.recall.timeout_seconds
+        active_session = session_id or self._session_id
         effective_query = query
         capture: EvaluationCapture | None = None
 
@@ -383,16 +396,19 @@ class BetterHindsightMemoryProvider(MemoryProvider):  # type: ignore[misc]
             capture = EvaluationCapture(config, identifier)
 
         mailbox = self._plan_mailbox
-        planner_query_eligible = len(query) <= config.planner.history_max_chars and bool(
-            query.strip()
-        )
-        if mailbox is not None and planner_query_eligible:
+        oversized = len(query) > config.planner.history_max_chars
+        if mailbox is not None and (oversized or query.strip()):
             try:
-                plan = mailbox.consume(
-                    source_query=query,
-                    session_id=session_id or self._session_id,
-                    on_evaluation=on_evaluation,
-                )
+                if oversized:
+                    plan = mailbox.consume_notification(
+                        source_query=query, session_id=active_session
+                    )
+                else:
+                    plan = mailbox.consume(
+                        source_query=query,
+                        session_id=active_session,
+                        on_evaluation=on_evaluation,
+                    )
             except PlanMailboxError:
                 plan = None
                 emit_event(
@@ -468,15 +484,59 @@ class BetterHindsightMemoryProvider(MemoryProvider):  # type: ignore[misc]
             projected,
             deadline=deadline,
             started_at=started_at,
-            warn_on_format_failure=False,
+            source="automatic",
             evaluation=capture,
             original_query=query,
         )
+        self._track_automatic_recall(config, active_session, failed=recalled is None)
         if recalled is None:
             return ""
         context, records = recalled
         self._last_recall_count = len(records)
         return context
+
+    def _track_automatic_recall(
+        self, config: BetterHindsightConfig, session: str, *, failed: bool
+    ) -> None:
+        """Warn on the second consecutive failed retrieval, never on a planner skip."""
+
+        with self._session_lock:
+            callback = self._notice_callback
+            if callback is None or config is not self._config or session != self._session_id:
+                return
+            self._recall_failures = self._recall_failures + 1 if failed else 0
+            if self._recall_failures != 2:
+                return
+        # A stalled driver can occupy one slot, never the prefetch worker or a queue.
+        if not _NOTICE_SLOT.acquire(blocking=False):
+            return
+
+        def deliver() -> None:
+            try:
+                from agent.credits_tracker import AgentNotice
+
+                with self._session_lock:
+                    if config is not self._config or session != self._session_id:
+                        return
+                callback(
+                    AgentNotice(
+                        text="Better Hindsight recall failed. Continuing without new memories.",
+                        level="warn",
+                        kind="ttl",
+                        ttl_ms=10000,
+                        key="better_hindsight.recall_unavailable",
+                    )
+                )
+            except Exception:
+                logger.debug("Better Hindsight could not emit a recall notice.")
+            finally:
+                _NOTICE_SLOT.release()
+
+        try:
+            threading.Thread(target=deliver, name="better-hindsight-notice", daemon=True).start()
+        except Exception:
+            _NOTICE_SLOT.release()
+            logger.debug("Better Hindsight could not emit a recall notice.")
 
     def recall_status(self) -> RecallStatus | None:
         """Describe only the memories injected by the latest automatic prefetch."""
@@ -506,10 +566,9 @@ class BetterHindsightMemoryProvider(MemoryProvider):  # type: ignore[misc]
 
         Local durability begins only after this callback's complete SQLite transaction commits.
         Callbacks cancelled, never run, or lost before that commit remain outside the guarantee.
-        The raw ``messages`` transcript is deliberately ignored.
+        ``messages`` is inspected for typed provenance only, never retained.
         """
 
-        del messages
         config = self._config
         runtime = self._runtime
         if not self._retain_enabled or config is None or runtime is None:
@@ -522,6 +581,17 @@ class BetterHindsightMemoryProvider(MemoryProvider):  # type: ignore[misc]
         ):
             return
 
+        kind = completed_notification_kind(user_content, assistant_content, messages)
+        if kind is not None:
+            emit_event(
+                logger,
+                "better_hindsight.admission",
+                duplicate_count=0,
+                inserted_count=0,
+                outcome="notification_excluded",
+                notification_kind=kind,
+            )
+            return
         try:
             result = runtime.admit_turn(
                 session_id=session_id,
@@ -649,8 +719,7 @@ class BetterHindsightMemoryProvider(MemoryProvider):  # type: ignore[misc]
             projected,
             deadline=deadline,
             started_at=started_at,
-            warn_on_format_failure=True,
-            include_type=True,
+            source="tool",
         )
         if recalled is None:
             return _tool_json(error=_RECALL_TOOL_UNAVAILABLE)
@@ -832,8 +901,7 @@ class BetterHindsightMemoryProvider(MemoryProvider):  # type: ignore[misc]
         *,
         deadline: float,
         started_at: float,
-        warn_on_format_failure: bool,
-        include_type: bool = False,
+        source: Literal["automatic", "tool"],
         evaluation: EvaluationCapture | None = None,
         original_query: str | None = None,
     ) -> tuple[str, list[dict[str, object]]] | None:
@@ -843,7 +911,13 @@ class BetterHindsightMemoryProvider(MemoryProvider):  # type: ignore[misc]
             return None
         request = recall_request_parameters(config.recall)
 
-        def record(outcome: str, **fields: object) -> None:
+        def record(
+            outcome: str,
+            *,
+            formatted_result_count: int = 0,
+            truncated_count: int = 0,
+            **fields: object,
+        ) -> None:
             if evaluation is not None:
                 evaluation.stage(
                     "retrieval",
@@ -879,6 +953,9 @@ class BetterHindsightMemoryProvider(MemoryProvider):  # type: ignore[misc]
                 "better_hindsight.recall",
                 elapsed_ms=elapsed_ms,
                 outcome=outcome,
+                source=source,
+                formatted_result_count=formatted_result_count,
+                truncated_count=truncated_count,
                 **event_fields,
             )
 
@@ -913,39 +990,43 @@ class BetterHindsightMemoryProvider(MemoryProvider):  # type: ignore[misc]
             result_count = len(cast(Sequence[object], results))
         except Exception:
             record("response_invalid")
-            if warn_on_format_failure:
+            if source == "tool":
                 logger.warning(RECALL_FAILED_DIAGNOSTIC)
             return None
         if result_count == 0:
             if time.monotonic() >= deadline:
-                record("timeout")
+                record("timeout", result_count=0)
                 return None
             record("empty", formatted_bytes=0, result_count=0)
             return "", []
         try:
-            context, records = format_recall_context_with_records(
-                response,
-                max_bytes=config.recall.context_max_bytes,
-                deadline=deadline,
-                include_type=include_type,
+            context, records, _, truncated = (
+                format_recall_context_with_selected_results_and_provenance(
+                    response,
+                    max_bytes=config.recall.context_max_bytes,
+                    deadline=deadline,
+                    include_type=source == "tool",
+                )
             )
         except Exception:
-            record("format_error")
+            record("format_error", result_count=result_count)
             logger.warning(RECALL_FAILED_DIAGNOSTIC)
             return None
         if time.monotonic() >= deadline:
-            record("timeout")
+            record("timeout", result_count=result_count)
             logger.warning(RECALL_FAILED_DIAGNOSTIC)
             return None
         if not context:
-            record("format_error")
-            if warn_on_format_failure:
+            record("format_error", result_count=result_count)
+            if source == "tool":
                 logger.warning(RECALL_FAILED_DIAGNOSTIC)
             return None
         record(
             "success",
             formatted_bytes=len(context.encode("utf-8")),
             result_count=result_count,
+            formatted_result_count=len(records),
+            truncated_count=sum(truncated),
         )
         return context, records
 
@@ -966,6 +1047,8 @@ class BetterHindsightMemoryProvider(MemoryProvider):  # type: ignore[misc]
         activation = self._plan_mailbox_activation
         self._config = None
         self._last_recall_count = 0
+        self._notice_callback = None
+        self._recall_failures = 0
         self._plan_mailbox = None
         self._plan_mailbox_activation = None
         self._recall_enabled = False

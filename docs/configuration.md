@@ -308,11 +308,14 @@ original-query-versus-rewritten-query evaluation demonstrates better retrieval q
 ### Typed internal messages
 
 With `planner.mode: active` or `shadow`, current host transcript rows whose `display_kind` is exactly
-`delegation_closeout` or `internal_notification` bypass both Jev and rewriting. This is an intentional,
-deterministic `skip`, recorded as decision outcome `internal_message`, not a model error. It also takes
+`delegation_closeout`, `internal_notification`, `async_delegation_complete` or `process_complete`
+bypass both Jev and rewriting. The planner logs `internal_message` for this deterministic `skip`
+without writing a private planner evaluation. This rule takes
 precedence over the ordinary first-turn bypass. Active mode skips Hindsight; shadow still recalls the
 original query. Off mode is unchanged. Normal authorization, input bounds, atomic publication deadline,
 consume-once, expiry and stale-turn fences still apply; exclusion is not an unfenced provider bypass.
+The notification check permits up to 65,536 characters in both the original input and the provider
+query, independently of `planner.history_max_chars`. Larger messages fall back to ordinary behavior.
 
 The physical terminal row must be a user row with string content and the recognized top-level kind.
 Its content must equal the untouched raw hook `user_message`, or exactly one human display timestamp
@@ -330,8 +333,8 @@ row, the hook exposes no immutable row token to distinguish it; this is best-eff
 host's well-formed staging contract, not an identity guarantee against corrupt or forged hook payloads.
 `display_metadata` alone, user-authored JSON, `api_content`, and envelope prefixes never establish
 internal provenance. Typed internal history rows are omitted from capsules; no synthetic type is
-inferred for their adjacent untyped assistant responses. This affects automatic planning/recall only,
-not retention or explicit tools.
+inferred for their adjacent untyped assistant responses. Explicit tools are unaffected. Automatic
+retention has a separate [current-turn check](#retention-construction-and-local-admission).
 
 ### Capsule and handoff bounds
 
@@ -342,7 +345,7 @@ reads only ordinary string-valued `content` from user/assistant history, never p
 `api_content`; system/developer/tool roles, tool-call scaffolding, and non-text turns are excluded. It
 inspects at most eight history rows per configured exchange and clips each accepted text before
 whitespace checks or serialization. The compact JSON is checked against a derived UTF-8 byte ceiling
-before the model call. A current message larger than `planner.history_max_chars` skips planning and
+before the model call. An ordinary message larger than `planner.history_max_chars` skips planning and
 preserves direct-query recall. Full conversation history is never written to the handoff.
 The handoff stores an SHA-256 digest of the source query, session/turn correlation, action, and optional
 rewritten query only in process memory. Hermes imports the companion and provider under distinct module
@@ -352,7 +355,7 @@ evaluation uses a separate nonblocking file lock for local evidence, never for p
 current session/turn identity, every hook clears that session's prior plans before checking whether the
 current payload is plannable, so an early return cannot expose an older plan. Provider query mismatches
 remove and close the current reservation. Recently consumed turn IDs remain tombstoned for the same bounded
-lifetime as plans, preventing a retried hook from republishing an already consumed decision. Queries above
+lifetime as plans, preventing a retried hook from republishing an already consumed decision. Ordinary queries above
 the planner's absolute configured maximum skip planning before hashing and fall back to direct-query recall.
 Hermes acquires its conversation-scoped turn lease before this hook, so same-session turns cannot overlap.
 Monotonic expiry bounds stale plans, and the planner deadline clock is sampled and checked while the
@@ -434,7 +437,7 @@ timeout does not guarantee backend model cancellation or refund work/cost alread
 | `planner.rewrite` | `false` | `false` disables, `true` follows planner mode, `"shadow"` observes without applying; Jev recall only |
 | `planner.timeout_seconds` | `2.0` | Greater than zero, at most 4 seconds; with recall timeout, at most 7.5 seconds when enabled |
 | `planner.history_max_exchanges` | `4` | Integer from 1 through 20 exchanges |
-| `planner.history_max_chars` | `6000` | Integer from 1 through 65,536 capsule characters; a larger current turn bypasses planning |
+| `planner.history_max_chars` | `6000` | Integer from 1 through 65,536 capsule characters; a larger ordinary turn bypasses planning |
 | `planner.query_max_chars` | `1024` | Integer from 1 through 8,192 characters for a rewritten query |
 | `reflect.enabled` | `false` | Boolean; explicit opt-in only |
 | `reflect.timeout_seconds` | `60.0` | Greater than zero, at most 300 seconds; bounds the local Hermes wait |
@@ -626,8 +629,13 @@ That rare fallback can make the caller spend Better's bounded local-admission ti
 but it does not provide guaranteed pre-return admission. A callback that is cancelled, never runs, or
 is lost before its SQLite transaction commits remains outside the durability guarantee.
 
-The callback ignores the raw `messages` transcript and uses only its direct non-empty user and
-assistant text arguments. Before hashing, segmentation, or SQLite admission, both role texts and the
+The callback uses the optional `messages` argument only to identify confirmed machine-only turns.
+It checks the final assistant reply and looks back through tool calls and results for the matching
+[typed user row](#typed-internal-messages) within the final 128 rows. This works even with planning
+off. Missing metadata, mixed human input, a mismatched reply or either direct text above 65,536
+characters preserves normal retention. No raw transcript is stored. Only the direct non-empty user
+and assistant text arguments supply
+retained content. Before hashing, segmentation, or SQLite admission, both role texts and the
 configured low-cardinality tags pass through the same deliberately narrow deterministic redactor
 described above. Each callback captures one random event ID and one fixed-width UTC occurrence time.
 The encoder first tries one complete event record, then complete role records, then greedily packs

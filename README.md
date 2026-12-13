@@ -306,8 +306,9 @@ only. A timeout-ignoring host can occupy that one slot indefinitely and incur mo
 cannot delay prefetch, hold up shutdown, or start an unbounded backlog. Applied `rewrite: true`
 remains synchronous; `false` makes no rewrite call.
 
-With planning enabled, trusted current-row `display_kind` metadata (`delegation_closeout` or
-`internal_notification`) bypasses Jev and rewriting, including on a first turn. Active mode consumes a
+With planning enabled, trusted current-row `display_kind` metadata (`delegation_closeout`,
+`internal_notification`, `process_complete` or `async_delegation_complete`) bypasses Jev and
+rewriting, including on a first turn. Active mode consumes a
 normal deadline-fenced `skip` plan and makes no recall request; shadow observes the skip but retains
 ordinary recall, and off stays unchanged. Typed internal history rows are excluded from planner
 capsules. Text prefixes never establish provenance: missing/ambiguous metadata preserves normal
@@ -317,8 +318,9 @@ internal notifications without disabling timestamps or changing the recall query
 origin from timestamp or body text. Summary-marked carriers (including reference-summary suffixes),
 multimodal content, legacy ISO/unknown timestamp formats, repeated added prefixes, and arbitrary
 persistence overrides fall back to ordinary behavior. No backwards provenance search is performed.
-Existing size/configuration/deadline guards still apply; suppression is best-effort, not guaranteed
-for every internal turn. Retention and explicit recall tools are unchanged. See
+Long notifications can skip recall even when too large for the planner's conversation history.
+Automatic retention independently omits confirmed machine-only turns when Hermes supplies matching
+metadata. Missing or ambiguous evidence preserves normal behavior. Explicit tools are unchanged. See
 [matching and compaction limits](docs/configuration.md#typed-internal-messages).
 
 **Upgrade:** remove `planner.route` from existing configurations (including `"jev"` and `"llm"`).
@@ -366,7 +368,7 @@ still consume that turn's plan, and the delayed callback is idempotent. A stale 
 no longer owns the activation is ignored, and mailbox rebinding is serialized with provider initialization,
 session updates, and shutdown; bounded pending and stale-parent state retain an out-of-order descendant until
 its parent arrives.
-Queries above the planner's absolute configured maximum skip planning without being hashed; direct-query
+Ordinary queries above the planner's absolute maximum skip planning without being hashed; direct-query
 recall remains available. A pending reservation fences out an abandoned late hook worker. Finalization
 samples the clock and rejects every model-derived action after the planner deadline while holding the
 registry lock; failures are not intentional skips. Missing, stale, late,
@@ -540,6 +542,11 @@ and require explicit confirmation. There is no retry-now, row-deletion, arbitrar
 model-facing policy-change command. Reflection is available only through the default-off bounded
 memory tool; there is no operator command or caller-selected reflection policy.
 
+On Hermes hosts with a notice callback, Better requests one warning after two consecutive failed
+automatic retrievals in a session. A successful retrieval, even with no matches, resets the warning.
+There is no new setting. Structured recall logs distinguish automatic and tool requests and report
+how many records were returned, formatted and truncated without logging their contents.
+
 The included `hermes better_hindsight canary` and `hermes better_hindsight watchdog` commands
 provide an adapter-backed synthetic E2E check and transition-only alert evaluation over
 privacy-safe per-operation HTTP, lifecycle, recall, and retention events. Neither is scheduled or activated by installation.
@@ -551,7 +558,7 @@ See [operations](docs/operations.md) and [rollback](docs/rollback.md).
 The initial product is external-service-only, Linux/POSIX, one principal, one static bank, one
 Better-enabled profile per process, and normal-Hermes-loop-only. It does not support multiplexed
 multi-profile Better runtimes, `codex_app_server`, Windows sender election, hot reload, universal turn
-provenance (only the documented typed planner exclusions), automatic bank/outbox migration, remote rewind, or exactly-once delivery. These are accepted
+provenance (only the documented typed notification exclusions), automatic bank/outbox migration, remote rewind, or exactly-once delivery. These are accepted
 limits, not prerequisites for a usable version.
 
 ## Development

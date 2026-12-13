@@ -1390,13 +1390,13 @@ def test_configured_recall_deadline_covers_projection_runtime_and_formatting(
         max_bytes: int,
         deadline: float,
         include_type: bool,
-    ) -> tuple[str, list[dict[str, object]]]:
+    ) -> tuple[str, list[dict[str, object]], list[object], list[bool]]:
         nonlocal now
         del response, max_bytes
         assert include_type is False
         formatting_deadlines.append(deadline)
         now += 0.06
-        return "formatted context", [{"memory": "fixture observation"}]
+        return "formatted context", [{"memory": "fixture observation"}], [], [False]
 
     def capture(_config: object, **fields: object) -> None:
         outcomes.append(cast(str, fields["outcome"]))
@@ -1404,7 +1404,11 @@ def test_configured_recall_deadline_covers_projection_runtime_and_formatting(
     handle.recall = recall  # type: ignore[method-assign]
     monkeypatch.setattr("better_hermes_hindsight.provider.time.monotonic", monotonic)
     monkeypatch.setattr(provider_module, "project_query", project)
-    monkeypatch.setattr(provider_module, "format_recall_context_with_records", format_response)
+    monkeypatch.setattr(
+        provider_module,
+        "format_recall_context_with_selected_results_and_provenance",
+        format_response,
+    )
     monkeypatch.setattr(provider_module, "enqueue_recall_capture", capture)
     monkeypatch.setattr(provider_module, "acquire_process_runtime", lambda _config: handle)
     provider = BetterHindsightMemoryProvider()
@@ -1444,6 +1448,118 @@ def test_projection_that_consumes_the_total_deadline_skips_remote_recall(
 
     assert provider.prefetch("current query") == ""
     assert handle.recalls == []
+
+
+def _wait_for_notice_delivery() -> None:
+    # Wait for the asynchronous driver to return, not just enter the callback.
+    assert provider_module._NOTICE_SLOT.acquire(timeout=2)
+    provider_module._NOTICE_SLOT.release()
+
+
+@pytest.mark.parametrize("empty", [True, False])
+def test_automatic_recall_warns_once_per_failure_streak(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, empty: bool
+) -> None:
+    from agent.credits_tracker import AgentNotice
+
+    config = _base_config()
+    config["recall"] = {"timeout_seconds": 2.0}
+    _write_config(tmp_path, config)
+    failure = TimeoutError("private failure")
+    handle = _RecordingHandle(failure=failure)
+    monkeypatch.setattr(provider_module, "acquire_process_runtime", lambda _config: handle)
+    notices: list[AgentNotice] = []
+    provider = BetterHindsightMemoryProvider()
+    provider.initialize(
+        "session", hermes_home=tmp_path, platform="cli", notice_callback=notices.append
+    )
+
+    assert provider.prefetch("private query") == ""
+    provider.handle_tool_call("better_hindsight_recall", {"query": "explicit query"})
+    assert not notices
+    for _ in range(3):
+        assert provider.prefetch("private query") == ""
+    _wait_for_notice_delivery()
+    assert len(notices) == 1
+    assert isinstance(notices[0], AgentNotice)
+    assert notices[0].level == "warn" and notices[0].kind == "ttl"
+    assert "Better Hindsight" in notices[0].text and "private" not in str(notices[0])
+
+    handle.failure = None
+    handle.response = RecallResponse(results=[]) if empty else _recall_response()
+    assert bool(provider.prefetch("recovered")) is not empty
+    handle.failure = failure
+    assert provider.prefetch("first failure") == ""
+    assert len(notices) == 1
+    assert provider.prefetch("second failure") == ""
+    _wait_for_notice_delivery()
+    assert len(notices) == 2
+
+
+def test_recall_notice_is_best_effort_and_session_scoped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    attempts = []
+
+    def broken_sink(notice: object) -> None:
+        attempts.append(notice)
+        raise RuntimeError("private sink failure")
+
+    config = _base_config()
+    config["recall"] = {"timeout_seconds": 2.0}
+    _write_config(tmp_path, config)
+    handle = _RecordingHandle(failure=TimeoutError())
+    monkeypatch.setattr(provider_module, "acquire_process_runtime", lambda _config: handle)
+    provider = BetterHindsightMemoryProvider()
+    provider.initialize("first", hermes_home=tmp_path, platform="cli", notice_callback=broken_sink)
+    assert provider.prefetch("first session") == ""
+    assert provider.prefetch("child before switch", session_id="second") == ""
+    _wait_for_notice_delivery()
+    assert not attempts
+    provider.on_session_switch("second", parent_session_id="first")
+    assert provider.prefetch("second session") == ""
+    assert not attempts
+    assert provider.prefetch("second session again") == ""
+    _wait_for_notice_delivery()
+    assert len(attempts) == 1
+    assert "private sink failure" not in caplog.text
+    provider.initialize("third", hermes_home=tmp_path, platform="cli")
+    assert provider.prefetch("third session") == provider.prefetch("third session again") == ""
+    assert len(attempts) == 1
+
+
+def test_blocked_notice_does_not_hold_prefetch_or_shutdown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started, release, finished = threading.Event(), threading.Event(), threading.Event()
+
+    def sink(_notice: object) -> None:
+        started.set()
+        release.wait(5)
+
+    config = _base_config()
+    config["recall"] = {"timeout_seconds": 2.0}
+    _write_config(tmp_path, config)
+    handle = _RecordingHandle(failure=TimeoutError())
+    monkeypatch.setattr(provider_module, "acquire_process_runtime", lambda _config: handle)
+    provider = BetterHindsightMemoryProvider()
+    provider.initialize("session", hermes_home=tmp_path, platform="cli", notice_callback=sink)
+    assert provider.prefetch("one") == ""
+
+    def fail_again() -> None:
+        provider.prefetch("two")
+        provider.shutdown()
+        finished.set()
+
+    worker = threading.Thread(target=fail_again)
+    worker.start()
+    try:
+        assert started.wait(2)
+        assert finished.wait(1)
+    finally:
+        release.set()
+        worker.join(2)
+        _wait_for_notice_delivery()
 
 
 def test_recall_status_counts_only_memories_injected_by_the_latest_prefetch(

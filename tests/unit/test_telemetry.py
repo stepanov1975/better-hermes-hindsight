@@ -12,7 +12,7 @@ import pytest
 import better_hermes_hindsight.provider as provider_module
 import better_hermes_hindsight.telemetry as telemetry_module
 from better_hermes_hindsight import __version__
-from better_hermes_hindsight.client import HindsightClientError
+from better_hermes_hindsight.client import HindsightClientError, RecallResponse
 from better_hermes_hindsight.outbox import AdmissionResult, AdmissionStatus
 from better_hermes_hindsight.provider import BetterHindsightMemoryProvider
 from better_hermes_hindsight.runtime import AsyncCallTimeoutError
@@ -127,7 +127,10 @@ def _initialized_provider(
     monkeypatch: pytest.MonkeyPatch,
     handle: _Handle,
 ) -> BetterHindsightMemoryProvider:
-    _write_config(tmp_path, _base_config())
+    config = _base_config()
+    # Allow cold tokenizer initialization before the simulated transport outcome.
+    config["recall"] = {"timeout_seconds": 2.0, "context_max_bytes": 4096}
+    _write_config(tmp_path, config)
     monkeypatch.setattr(provider_module, "acquire_process_runtime", lambda _config: handle)
     provider = BetterHindsightMemoryProvider()
     provider.initialize("session", hermes_home=tmp_path, platform="cli")
@@ -156,6 +159,8 @@ def test_recall_events_separate_failures_and_never_log_private_input(
     event = _events(caplog)[-1]
     assert event["event"] == "better_hindsight.recall"
     assert event["outcome"] == outcome
+    assert event["source"] == "automatic"
+    assert event["formatted_result_count"] == event["truncated_count"] == 0
     assert type(event["elapsed_ms"]) is int
     assert _PRIVATE not in caplog.text
 
@@ -174,13 +179,47 @@ def test_recall_events_report_success_counts_bytes_and_format_failure(
         "elapsed_ms": success["elapsed_ms"],
         "event": "better_hindsight.recall",
         "formatted_bytes": len(context.encode()),
+        "formatted_result_count": 1,
         "outcome": "success",
         "result_count": 1,
+        "source": "automatic",
+        "truncated_count": 0,
     }
 
     handle.response = object()
     assert provider.prefetch("another safe query") == ""
     assert _events(caplog)[-1]["outcome"] == "response_invalid"
+
+    handle.response = _recall_response("one candidate")
+    monkeypatch.setattr(
+        provider_module,
+        "format_recall_context_with_selected_results_and_provenance",
+        lambda *_args, **_kwargs: ("", [], [], []),
+    )
+    assert provider.prefetch("unformattable") == ""
+    failure = _events(caplog)[-1]
+    assert failure["outcome"] == "format_error" and failure["result_count"] == 1
+    assert failure["formatted_result_count"] == failure["truncated_count"] == 0
+
+
+def test_recall_events_count_only_selected_records_and_actual_truncation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO)
+    first = _recall_response("literal [... memory text truncated ...]").results[0]
+    long = _recall_response(_PRIVATE * 500).results[0]
+    handle = _Handle(response=RecallResponse(results=[first, first, long]))
+    provider = _initialized_provider(tmp_path, monkeypatch, handle)
+    assert provider.prefetch(_PRIVATE)
+    reply = json.loads(provider.handle_tool_call("better_hindsight_recall", {"query": _PRIVATE}))
+    assert len(reply["memories"]) == 2
+    events = [e for e in _events(caplog) if e["event"] == "better_hindsight.recall"]
+    assert [e["source"] for e in events] == ["automatic", "tool"]
+    for event in events:
+        assert event["result_count"] == 3
+        assert event["formatted_result_count"] == 2
+        assert event["truncated_count"] == 1
+    assert _PRIVATE not in caplog.text
 
 
 def test_admission_event_uses_fixed_outcome_and_bounded_counts(
