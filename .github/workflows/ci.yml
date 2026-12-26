@@ -13,7 +13,7 @@ permissions:
 
 env:
   PINNED_HERMES_REF: 080907e3b7ad4985cf4a7c73024a283a49381ba8
-  RELEASED_HERMES_REF: 2e0157dd930767521e3f9ed1a7f61a7b59a0576d # v1.0.0
+  RELEASED_HERMES_REF: 4f19896848cf7d09d934ec99c12f1c2e6c7de6ec # v1.1.1
   HERMES_DISABLE_LAZY_INSTALLS: "1"
 
 jobs:
@@ -78,7 +78,7 @@ jobs:
           git diff --check
 
   test-released-hermes:
-    name: Python 3.14 / Hermes v1.0.0
+    name: Python 3.14 / Hermes v1.1.1
     runs-on: ubuntu-latest
     timeout-minutes: 30
 

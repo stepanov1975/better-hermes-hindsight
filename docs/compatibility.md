@@ -7,8 +7,8 @@ Better Hermes Hindsight follows the Hermes checkout used by its maintainer rathe
 - Better declares Python `>=3.11,<3.15`. Current Hermes requires Python 3.14 for its core
   runtime dependencies; its broader bootstrap packaging bound does not make 3.13 a working runtime.
 - Linux CI tests Python 3.11, 3.12, and 3.13 against the older reviewed Hermes source commit,
-  plus Python 3.14 against [released Hermes v1.0.0](https://github.com/NousResearch/hermes-agent/releases/tag/v1.0.0)
-  (commit `2e0157dd930767521e3f9ed1a7f61a7b59a0576d`). Both host jobs gate snapshot publication.
+  plus Python 3.14 against [released Hermes v1.1.1](https://github.com/NousResearch/hermes-agent/releases/tag/v1.1.1)
+  (commit `4f19896848cf7d09d934ec99c12f1c2e6c7de6ec`). Both host jobs gate snapshot publication.
 - A weekly/manual Python 3.14 canary follows Hermes `main`; isolated backend live lanes use the
   reviewed released host so unrelated moving-host failures do not erase backend evidence.
 - Test-host installation honors the selected host's own dependency overrides and lock-aware

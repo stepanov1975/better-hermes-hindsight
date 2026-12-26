@@ -7,6 +7,22 @@ For supported settings and migration guidance, see `docs/configuration.md`.
 
 ## Unreleased
 
+## 0.12.1 - 2026-12-25
+
+Source-only snapshot for the standard Hermes Git plugin; no deployment or gateway restart.
+
+- Target stock [Hermes v1.1.1](https://github.com/NousResearch/hermes-agent/releases/tag/v1.1.1)
+  on Python 3.14 in the released-host and isolated Hindsight CI jobs. The legacy host lanes
+  and scheduled Hermes `main` canary are unchanged.
+- Show only memory tools the current session can use. Skip automatic retention of confirmed
+  machine notifications, and skip automatic recall for those notifications in active planner mode.
+  Missing or ambiguous origin metadata keeps the ordinary behavior.
+- Emit a bounded Hermes notice for repeated automatic recall failures when the host supports it,
+  and distinguish returned, selected and shortened records in recall diagnostics.
+- Supported Hindsight API versions, dependency constraints, and feature defaults are unchanged.
+
+**Full Changelog**: https://github.com/stepanov1975/better-hermes-hindsight/compare/v0.12.0...v0.12.1
+
 ## 0.12.0 - 2026-12-11
 
 Source-only snapshot for the standard Hermes Git plugin; no deployment or gateway restart.
