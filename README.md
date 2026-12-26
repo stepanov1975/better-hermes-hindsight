@@ -7,6 +7,15 @@ Better Hermes Hindsight is an unofficial Hermes memory provider for supported ex
 
 The provider ID is `better_hindsight`, deliberately separate from bundled `hindsight`, so the existing provider and bank remain available for rollback.
 
+## 0.12.1 snapshot: Hermes v1.1.1
+
+The released-host gate now targets stock [Hermes v1.1.1](https://github.com/NousResearch/hermes-agent/releases/tag/v1.1.1)
+on Linux with Python 3.14. This snapshot shows only memory tools usable by the current session,
+keeps confirmed machine notifications out of automatic retention, and bypasses recall for those
+notifications when the planner is active. Repeated automatic recall failures can produce a Hermes
+notice. Supported Hindsight API versions, dependency constraints, and feature defaults are unchanged.
+See [host compatibility](docs/compatibility.md) and the [release notes](CHANGELOG.md#0121---2026-12-25).
+
 ## 0.12.0 snapshot: private agents use Hermes access settings
 
 Desktop and messaging chats on a private Hermes agent no longer need a separate memory allowlist.
@@ -488,7 +497,7 @@ The plugin packages the official hash-verified `cl100k_base` encoding table, so 
 query counting does not make a first-use network request outside the configured operation deadline.
 
 Compatibility is behavioral rather than an exact-commit runtime requirement. CI keeps the reviewed
-older host for Python 3.11–3.13 and [released Hermes v1.0.0](https://github.com/NousResearch/hermes-agent/releases/tag/v1.0.0)
+older host for Python 3.11–3.13 and [released Hermes v1.1.1](https://github.com/NousResearch/hermes-agent/releases/tag/v1.1.1)
 for Python 3.14, while a weekly/manual
 Python 3.14 canary follows Hermes `main`. Isolated live lanes use the released host and record all
 resolved identities.

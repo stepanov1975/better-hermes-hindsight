@@ -17,6 +17,7 @@ from typing import cast
 import yaml
 
 import better_hermes_hindsight
+from tests.integration.helpers import clean_subprocess_env
 
 ROOT = Path(__file__).resolve().parents[1]
 _LINK = re.compile(r"\[[^\]]+\]\(([^)]+)\)")
@@ -84,6 +85,7 @@ def test_current_hermes_security_scanner_accepts_the_tracked_plugin_tree(
 import sys
 from pathlib import Path
 
+sys.path.insert(0, sys.argv[2])
 from tools.plugin_guard import format_scan_report, scan_plugin
 
 result = scan_plugin(Path(sys.argv[1]), source="stepanov1975/better-hermes-hindsight")
@@ -92,9 +94,14 @@ if result.verdict != "safe":
     raise SystemExit(1)
 """
     completed = subprocess.run(
-        [sys.executable, "-c", scan_script, str(staged)],
+        [sys.executable, "-c", scan_script, str(staged), str(scanner_root.resolve())],
         cwd=tmp_path,
-        env={"PYTHONDONTWRITEBYTECODE": "1", "PYTHONPATH": str(scanner_root)},
+        env=clean_subprocess_env(
+            tmp_path,
+            hermes_home=tmp_path / "hermes",
+            no_proxy="127.0.0.1,localhost",
+            extra={"HERMES_BASE_HOME": str(tmp_path / "hermes")},
+        ),
         check=False,
         capture_output=True,
         text=True,
